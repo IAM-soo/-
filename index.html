@@ -86,16 +86,43 @@
   .foot { color: var(--muted); font-size: 12px; margin-top: 20px; }
   .foot p { margin: 6px 0; }
   /* 導航模式 */
-  #nav { position: fixed; inset: 0; background: var(--bg); z-index: 10; display: flex; flex-direction: column;
-         padding: calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 12px); }
+  #nav { position: fixed; inset: 0; background: var(--bg); z-index: 10; display: flex; flex-direction: column; justify-content: space-between;
+         padding: calc(env(safe-area-inset-top) + 10px) 10px calc(env(safe-area-inset-bottom) + 10px); pointer-events: none; }
+  #nav > * { pointer-events: auto; }
   #nav[hidden] { display: none; }
-  .nav-dist { font-size: clamp(44px, 14vw, 72px); font-weight: 800; line-height: 1; color: var(--accent); white-space: nowrap; }
-  .nav-text { font-size: clamp(22px, 6.5vw, 32px); font-weight: 700; line-height: 1.25; margin: 10px 0; }
-  .nav-next { color: var(--muted); font-size: 15px; }
-  .nav-status { font-size: 13px; color: var(--muted); margin-top: 8px; }
-  .nav-grow { flex: 1; overflow-y: auto; margin: 12px 0; }
-  .nav-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .nav-btns .btn { padding: 14px 6px; }
+  #navMap { position: absolute; inset: 0; z-index: 0; }
+  #navMap[hidden] { display: none; }
+  .nv-top, .nv-bottom { position: relative; z-index: 1; }
+  .nv-card { display: flex; gap: 12px; align-items: center; background: #0b3d2e; color: #fff; border-radius: 14px; padding: 12px 14px;
+             box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+  .nv-icon { flex: 0 0 64px; height: 64px; }
+  .nv-icon svg { width: 64px; height: 64px; display: block; }
+  .nv-main { flex: 1; }
+  .nav-dist { font-size: clamp(34px, 11vw, 56px); font-weight: 800; line-height: 1; white-space: nowrap; }
+  .nav-text { font-size: clamp(17px, 5vw, 24px); font-weight: 700; line-height: 1.25; margin: 6px 0 0; }
+  .nv-side { font-size: 15px; margin-top: 4px; color: #ffd166; font-weight: 600; }
+  .nav-next { margin-top: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; font-size: 14px; color: var(--muted); }
+  .nav-next:empty { display: none; }
+  .nv-alert { margin-top: 6px; background: #8b1d1d; color: #fff; border-radius: 10px; padding: 10px 12px; font-weight: 600; }
+  .nv-alert button { margin-top: 8px; width: 100%; }
+  .nv-alert[hidden] { display: none; }
+  .nv-bottom { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; box-shadow: 0 -2px 12px rgba(0,0,0,.25); }
+  .nv-exit { font-size: 15px; font-weight: 600; }
+  .nv-exit .skip { display: block; font-weight: 500; color: var(--warn); font-size: 14px; }
+  .nav-status { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .nav-grow { max-height: 42vh; overflow-y: auto; margin: 8px 0; }
+  .nav-grow[hidden] { display: none; }
+  .nav-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+  .nav-btns .btn { padding: 12px 4px; font-size: 14px; }
+  .nv-manual { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+  .nv-manual[hidden] { display: none; }
+  #navRecenter { position: absolute; right: 12px; bottom: calc(100% + 10px); }
+  #navRecenter[hidden] { display: none; }
+  #nav.list { pointer-events: auto; }
+  #nav.list .nv-bottom { flex: 1; margin-top: 10px; display: flex; flex-direction: column; }
+  #nav.list .nav-grow { flex: 1; max-height: none; }
+  .puck { width: 34px; height: 34px; }
+  .maplibregl-ctrl-attrib { font-size: 10px; }
   .rescue li { margin: 6px 0; }
   @media (prefers-reduced-motion: no-preference) { .route { transition: border-color .15s; } }
 </style>
@@ -181,23 +208,39 @@
 </main>
 
 <div id="nav" hidden>
-  <div class="nav-dist" id="navDist">–</div>
-  <div class="nav-text" id="navText"></div>
-  <div class="nav-next" id="navNext"></div>
-  <div class="nav-status" id="navStatus"></div>
-  <div class="nav-grow" id="navGrow"></div>
-  <div class="nav-btns">
-    <button class="btn" id="navPrev">上一步</button>
-    <button class="btn" id="navNextBtn">下一步</button>
-    <button class="btn" id="navRescue">行錯咗</button>
+  <div id="navMap" hidden></div>
+  <div class="nv-top">
+    <div class="nv-card">
+      <div class="nv-icon" id="navIcon" aria-hidden="true"></div>
+      <div class="nv-main">
+        <div class="nav-dist" id="navDist">–</div>
+        <div class="nav-text" id="navText"></div>
+        <div class="nv-side" id="navSide"></div>
+      </div>
+    </div>
+    <div class="nav-next" id="navNext"></div>
+    <div class="nv-alert" id="navAlert" hidden></div>
   </div>
-  <div class="btns">
-    <button class="btn" id="navMute">靜音</button>
-    <button class="btn primary" id="navEnd">結束</button>
+  <div class="nv-bottom">
+    <button class="btn" id="navRecenter" hidden>回到我嘅位置</button>
+    <div class="nv-exit" id="navExit"></div>
+    <div class="nav-status" id="navStatus"></div>
+    <div class="nav-grow" id="navGrow" hidden></div>
+    <div class="nv-manual" id="navManual" hidden>
+      <button class="btn" id="navPrev">上一步</button>
+      <button class="btn" id="navNextBtn">下一步</button>
+    </div>
+    <div class="nav-btns">
+      <button class="btn" id="navList">步驟</button>
+      <button class="btn" id="navRescue">行錯咗</button>
+      <button class="btn" id="navMute">靜音</button>
+      <button class="btn primary" id="navEnd">結束</button>
+    </div>
   </div>
 </div>
 
 <script src="engine.js"></script>
+<script src="roads.js"></script>
 <script>
 {
   const E = window.ShutoEngine;
@@ -509,78 +552,265 @@
   });
 
   // ---------- 導航 ----------
+  // 有真實道路數據同地圖就用會郁嘅地圖；攞唔到（例如 artifact 預覽）就用步驟列表 + GPS 里程
+  const R = window.ShutoRoads;
+  let netP = null, mlP = null;
+  const loadNet = () => netP || (netP = fetch('shuto-roads.json').then((x) => { if (!x.ok) throw new Error(x.status); return x.json(); }).then((d) => R.load(d, E)));
+  const loadML = () => mlP || (mlP = new Promise((res, rej) => {
+    if (window.maplibregl) return res();
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css'; document.head.appendChild(css);
+    const sc = document.createElement('script'); sc.src = 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js';
+    sc.onload = () => (window.maplibregl ? res() : rej(new Error('maplibre'))); sc.onerror = () => rej(new Error('maplibre'));
+    document.head.appendChild(sc); setTimeout(() => rej(new Error('timeout')), 15000);
+  }));
+
   const Nav = (() => {
-    let r = null, idx = 0, along = 0, last = null, lastT = 0, watch = null, muted = false, spoken = {}, wake = null;
-    const R = 6371;
-    const hav = (a, b) => {
-      const t = Math.PI / 180, dLa = (b[0] - a[0]) * t, dLo = (b[1] - a[1]) * t;
-      const h = Math.sin(dLa / 2) ** 2 + Math.cos(a[0] * t) * Math.cos(b[0] * t) * Math.sin(dLo / 2) ** 2;
-      return 2 * R * Math.asin(Math.sqrt(h));
-    };
+    let r = null, m = null, steps = [], idx = 1, along = 0, watch = null, muted = false, spoken = {}, wake = null;
+    let map = null, puck = null, follow = true, listOpen = false, timer = null;
+    let lastFix = null, lastT = 0, speed = 0, fixT = 0, offN = 0, offShown = false, gpsXY = null, heading = 0;
+    const hav = (a, b) => E.hav(a, b);
+    const SIDE = { left: '左', right: '右', middle: '中間' };
     function say(text) {
       if (muted || !('speechSynthesis' in window)) return;
       try { const u = new SpeechSynthesisUtterance(text); u.lang = 'zh-HK'; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch {}
     }
+    const posOf = (st) => (m ? st.s : st.km);
+    const totalKm = () => (m ? m.total : r.driveKm);
+    const fmt = (km) => km >= 1 ? `${km.toFixed(1)} km` : `${Math.max(0, Math.round(km * 1000 / 50) * 50)} m`;
+    function kind(st) {
+      if (/出口落/.test(st.text)) return 'out';
+      if (st.point === '大黒PA') return 'pa';
+      if (st.pass) return 'pass';
+      return 'fork';
+    }
+    function sideText(st) {
+      if (!st.side || st.side === 'middle') return st.side === 'middle' ? '跟中間嗰條' : '';
+      const k = kind(st), sd = SIDE[st.side];
+      if (k === 'pass') return `靠${sd}直行，唔好跟${st.side === 'left' ? '右' : '左'}邊分岔出去`;
+      if (k === 'out') return `出口喺${sd}邊，提早靠${sd}`;
+      return `分岔向${sd}，提早靠${sd}行`;
+    }
+    // 箭咀：直行／分岔／出口
+    function icon(st) {
+      const k = kind(st), sd = st.side === 'right' ? 1 : st.side === 'left' ? -1 : 0;
+      const W = '#fff', D = 'rgba(255,255,255,.35)';
+      if (k === 'pa') return `<svg viewBox="0 0 64 64"><rect x="8" y="8" width="48" height="48" rx="10" fill="none" stroke="${W}" stroke-width="5"/><text x="32" y="45" text-anchor="middle" font-size="34" font-weight="800" fill="${W}" font-family="sans-serif">P</text></svg>`;
+      const fork = (main, branch) => `<svg viewBox="0 0 64 64" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M32 60 V34 Q32 26 ${32 + 18 * (sd || 1) * -1} 12" stroke="${branch}" stroke-width="7"/>
+        <path d="M32 60 V34 Q32 26 ${32 + 18 * (sd || 1)} 12" stroke="${main}" stroke-width="7"/>
+        <path d="M${32 + 18 * (sd || 1) - 10 * (sd || 1)} 8 L${32 + 20 * (sd || 1)} 10 L${32 + 18 * (sd || 1)} 20" stroke="${main}" stroke-width="6"/></svg>`;
+      if (k === 'pass') {
+        if (!sd) return `<svg viewBox="0 0 64 64" fill="none" stroke="${W}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M32 60 V8"/><path d="M20 20 L32 8 L44 20"/></svg>`;
+        // 直行但要靠一邊：主線高亮，另一邊分岔灰色
+        return `<svg viewBox="0 0 64 64" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M32 60 V36 Q32 26 ${32 - 20 * sd} 14" stroke="${D}" stroke-width="7"/>
+          <path d="M32 60 V8" stroke="${W}" stroke-width="7"/><path d="M20 20 L32 8 L44 20" stroke="${W}" stroke-width="7"/></svg>`;
+      }
+      return fork(W, D);
+    }
+    function nextExitSkip() {
+      // 前面 3 km 內有出口但唔係我哋落嘅：提醒唔好落
+      if (!m) return null;
+      for (let j = 1; j < r.nodes.length - 1; j++) {
+        const nd = r.nodes[j], at = m.nodeAt[j];
+        if (at <= along + 0.05 || at > along + 3) continue;
+        const o = (E.edges[nd] || []).find((e) => e.to.startsWith('OUT:'));
+        if (o && o.to !== r.outId) return { ic: E.RAMPS[o.to].ic, d: at - along };
+      }
+      return null;
+    }
     function render() {
-      const s = r.steps[idx], n = r.steps[idx + 1];
-      const left = Math.max(0, s.km - along);
-      $('navDist').textContent = left >= 1 ? `${left.toFixed(1)} km` : `${Math.round(left * 1000 / 50) * 50} m`;
+      const s = steps[idx], n = steps[idx + 1];
+      const left = Math.max(0, posOf(s) - along);
+      $('navDist').textContent = fmt(left);
       $('navText').textContent = s.text;
-      $('navNext').textContent = n ? `之後：${n.text}` : '';
-      $('navGrow').innerHTML = `<ol class="steps">${r.steps.map((x, i) =>
-        `<li style="${i < idx ? 'opacity:.45' : i === idx ? 'color:var(--accent);font-weight:600' : ''}"><span class="km">${x.km.toFixed(1)} km</span><span>${esc(x.text)}</span></li>`).join('')}</ol>`;
+      $('navSide').textContent = sideText(s);
+      $('navIcon').innerHTML = icon(s);
+      $('navNext').textContent = n ? `之後 ${fmt(posOf(n) - posOf(s))}：${n.text}` : '';
+      const skip = nextExitSkip();
+      const toExit = Math.max(0, totalKm() - along);
+      $('navExit').innerHTML = `落：${esc(r.exit.ic)}出口（${esc(r.exit.code)}）．尚餘 ${fmt(toExit)}` +
+        (skip ? `<span class="skip">前面 ${fmt(skip.d)}：${esc(skip.ic)}出口，唔好落</span>` : '');
+      if (listOpen) {
+        $('navGrow').innerHTML = `<ol class="steps">${steps.map((x, i) =>
+          `<li class="${x.pass ? 'pass' : ''}" style="${i < idx ? 'opacity:.45' : i === idx ? 'color:var(--accent);font-weight:600' : ''}"><span class="km">${posOf(x).toFixed(1)} km</span><span>${esc(x.text)}${x.side && !x.pass ? `（${SIDE[x.side]}）` : ''}</span></li>`).join('')}</ol>`;
+      }
       for (const [d, key] of [[1.0, '1k'], [0.3, '300']]) {
-        if (left <= d && !spoken[idx + key]) { spoken[idx + key] = 1; say(`${d === 1 ? '一公里' : '三百米'}後，${s.text}`); }
+        if (left <= d && left > 0.05 && !spoken[idx + key]) {
+          spoken[idx + key] = 1;
+          if (s.pass && d === 1) continue; // 直行只喺 300 m 講一次
+          const st = sideText(s);
+          say(`${d === 1 ? '一公里' : '三百米'}後，${s.text}${st ? '，' + st : ''}`);
+        }
       }
     }
-    function advanceIfPassed() {
-      while (idx < r.steps.length - 1 && along >= r.steps[idx].km - 0.05) idx++;
+    function advance() {
+      idx = 1;
+      while (idx < steps.length - 1 && along >= posOf(steps[idx]) - 0.03) idx++;
+    }
+    function camera(lonlat, brg, animate) {
+      if (puck) { puck.setLngLat(lonlat); puck.setRotation(brg - (map ? map.getBearing() : 0)); }
+      if (!map || !follow) return;
+      const z = speed > 22 ? 15 : speed > 12 ? 15.6 : 16.2;
+      map.easeTo({ center: lonlat, bearing: brg, zoom: z, pitch: 50, duration: animate ? 900 : 0, padding: { top: map.getContainer().clientHeight * 0.45, bottom: 0, left: 0, right: 0 } });
+      if (map.getSource('done')) {
+        const C = m.cum; let i = 0; while (i < C.length - 1 && C[i + 1] < along) i++;
+        map.getSource('done').setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: m.line.slice(0, i + 1).concat([lonlat]) } });
+      }
+    }
+    function placeOnRoute(animate) {
+      if (!m) return;
+      const p = R.pointAt(m, along);
+      heading = p.bearing;
+      camera(p.lonlat, p.bearing, animate);
+    }
+    function offRoute(on) {
+      if (on === offShown) return;
+      offShown = on;
+      const el = $('navAlert');
+      el.hidden = !on;
+      if (on) {
+        el.innerHTML = '你好似離開咗路線。<button class="btn" id="navAlertBtn">搵收費最平嘅出口</button>';
+        $('navAlertBtn').onclick = () => { openList(true); rescue(); };
+        say('你好似離開咗路線');
+      }
     }
     function onFix(p) {
-      const c = [p.coords.latitude, p.coords.longitude];
-      if (p.coords.accuracy > 150) { $('navStatus').textContent = `GPS 唔準（±${Math.round(p.coords.accuracy)} m），用里程推算`; return; }
-      // 隧道冇 GPS：出隧道時一下跳幾 km，只要折算車速合理（< 130 km/h）就照計
-      if (last) { const d = hav(last, c), h = (p.timestamp - lastT) / 3600000; if (d < 0.3 || (h > 0 && d / h < 130)) along += d; }
-      last = c; lastT = p.timestamp;
-      // 接近已知 JCT 就校正位置
-      for (let i = idx; i < Math.min(r.steps.length, idx + 2); i++) {
-        const pt = r.steps[i].point;
-        if (E.POINT_XY[pt] && !E.APPROX.has(pt) && /JCT|PA/.test(pt) && hav(c, E.POINT_XY[pt]) < 0.6) along = Math.max(along, r.steps[i].km);
+      const c = [p.coords.latitude, p.coords.longitude], ll = [c[1], c[0]];
+      const acc = p.coords.accuracy;
+      if (acc > 120) { $('navStatus').textContent = `GPS 唔準（±${Math.round(acc)} m），用推算位置`; return; }
+      const dt = lastFix ? (p.timestamp - lastT) / 1000 : 0;
+      if (p.coords.speed != null && p.coords.speed >= 0) speed = p.coords.speed;
+      else if (lastFix && dt > 0) speed = (hav(lastFix, c) * 1000) / dt;
+      const hd = p.coords.heading != null && !isNaN(p.coords.heading) && speed > 3 ? p.coords.heading : null;
+      if (m) {
+        // 隧道出返嚟：推算可能有偏差，搜尋範圍放大
+        const gap = (p.timestamp - (fixT || p.timestamp)) / 1000;
+        const back = gap > 20 ? 3 : 0.4, ahead = gap > 20 ? 8 : 2 + gap * 0.05;
+        const loc = R.locate(m, ll, along - back, along + ahead, hd);
+        const tol = 0.05 + Math.min(acc, 60) / 1000;
+        if (loc && loc.off <= tol) {
+          along = Math.max(along - 0.15, loc.s); offN = 0; offRoute(false);
+        } else if (speed > 4) {
+          offN++;
+          if (offN >= 3) offRoute(true);
+        }
+        gpsXY = ll;
+        if (offShown) { if (puck) puck.setLngLat(ll); if (map && follow) map.easeTo({ center: ll, bearing: hd ?? map.getBearing(), duration: 900 }); }
+        else placeOnRoute(true);
+      } else {
+        // 冇道路數據：GPS 里程 + JCT 校正（舊方法）
+        if (lastFix) { const d = hav(lastFix, c), h = dt / 3600; if (d < 0.3 || (h > 0 && d / h < 130)) along += d; }
+        for (let i = idx; i < Math.min(steps.length, idx + 2); i++) {
+          const pt = steps[i].point;
+          if (E.POINT_XY[pt] && !E.APPROX.has(pt) && /JCT|PA/.test(pt) && hav(c, E.POINT_XY[pt]) < 0.6) along = Math.max(along, steps[i].km);
+        }
       }
-      advanceIfPassed();
-      $('navStatus').textContent = `GPS ±${Math.round(p.coords.accuracy)} m．已行 ${along.toFixed(1)} / ${r.driveKm} km`;
+      lastFix = c; lastT = p.timestamp; fixT = p.timestamp;
+      advance();
+      $('navStatus').textContent = `GPS ±${Math.round(acc)} m．${Math.round(speed * 3.6)} km/h．已行 ${along.toFixed(1)} / ${totalKm().toFixed(1)} km`;
+      render();
+    }
+    // 隧道冇 GPS：按最後車速沿路線推算（最多 20 分鐘）
+    function tick() {
+      if (!m || !fixT || offShown) return;
+      const gap = (Date.now() - fixT) / 1000;
+      if (gap < 3 || gap > 1200 || speed < 3) return;
+      const v = Math.min(speed, 28); // 隧道推算最多 100 km/h
+      along = Math.min(totalKm(), along + v / 1000);
+      advance(); placeOnRoute(true); render();
+      $('navStatus').textContent = `冇 GPS 訊號（隧道？）${Math.round(gap)} 秒，按 ${Math.round(Math.min(speed, 28) * 3.6)} km/h 推算`;
+    }
+    // 夜晚（18:00–6:00）或者深色主題用深色地圖
+    const mapDark = () => { const h = new Date().getHours(); return h >= 18 || h < 6 || matchMedia('(prefers-color-scheme: dark)').matches; };
+    async function setupMap() {
+      try {
+        const net = await loadNet();
+        const mm = net.match(r);
+        if (!mm || mm.fail) throw new Error('match');
+        m = mm; steps = m.steps;
+        await loadML();
+        $('navMap').hidden = false;
+        const start = m.line[0];
+        map = new maplibregl.Map({ container: 'navMap', style: `https://tiles.openfreemap.org/styles/${mapDark() ? 'dark' : 'liberty'}`, center: start, zoom: 15, pitch: 50,
+          attributionControl: false, dragRotate: false });
+        map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: '© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors' }));
+        let ok = false;
+        await new Promise((res, rej) => { map.on('load', () => { ok = true; res(); }); map.on('error', (e) => { if (!ok) rej(e.error || e); }); setTimeout(() => ok || rej(new Error('tiles')), 12000); });
+        map.addSource('route', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: m.line } } });
+        map.addSource('done', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [start, start] } } });
+        map.addSource('forks', { type: 'geojson', data: { type: 'FeatureCollection', features: m.steps.filter((x, i) => i && !x.pass).map((x) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: R.pointAt(m, x.s).lonlat } })) } });
+        map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#0b5d2e', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 5, 16, 16] } });
+        map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#22c55e', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 3, 16, 11] } });
+        map.addLayer({ id: 'route-done', type: 'line', source: 'done', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#9ca3af', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 3, 16, 11] } });
+        map.addLayer({ id: 'forks', type: 'circle', source: 'forks', paint: { 'circle-radius': 7, 'circle-color': '#f5a524', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+        const el = document.createElement('div'); el.className = 'puck';
+        el.innerHTML = '<svg viewBox="0 0 34 34" width="34" height="34"><circle cx="17" cy="17" r="15" fill="#2563eb" stroke="#fff" stroke-width="3"/><path d="M17 7 L25 24 L17 20 L9 24 Z" fill="#fff"/></svg>';
+        puck = new maplibregl.Marker({ element: el, rotationAlignment: 'viewport' }).setLngLat(start).addTo(map);
+        map.on('dragstart', () => { follow = false; $('navRecenter').hidden = false; });
+        map.on('rotate', () => puck && puck.setRotation(heading - map.getBearing()));
+        $('navRecenter').onclick = () => { follow = true; $('navRecenter').hidden = true; placeOnRoute(true); };
+        openList(false);
+        placeOnRoute(false);
+        advance(); render();
+      } catch (e) {
+        // 冇地圖：留喺列表模式
+        if (map) { try { map.remove(); } catch {} map = null; }
+        $('navMap').hidden = true;
+        if (!m) steps = r.steps;
+        $('navStatus').textContent = (m ? '地圖載入唔到，' : '') + '用步驟列表模式。';
+        openList(true); render();
+      }
+    }
+    function openList(on) {
+      listOpen = on;
+      $('nav').classList.toggle('list', on || !map);
+      $('navGrow').hidden = !on;
+      $('navManual').hidden = !on;
+      $('navList').textContent = on && map ? '地圖' : '步驟';
       render();
     }
     function start(route) {
-      r = route; idx = 1; along = 0; last = null; spoken = {};
+      r = route; m = null; steps = r.steps; idx = 1; along = 0; spoken = {}; follow = true;
+      lastFix = null; fixT = 0; speed = 0; offN = 0; offShown = false;
+      $('navAlert').hidden = true; $('navRecenter').hidden = true;
       $('nav').hidden = false;
+      openList(true);
+      $('navStatus').textContent = '載入地圖…';
+      setupMap();
       say(`開始。${r.steps[0].text}`);
       if ('geolocation' in navigator) {
         try {
           watch = navigator.geolocation.watchPosition(onFix, (err) => {
-            $('navStatus').textContent = err.code === 1 ? '用唔到 GPS（呢個頁面冇定位權限）。用「下一步」手動前進，或者開 GitHub Pages 版本。' : 'GPS 暫時冇訊號（隧道？），用「下一步」手動前進。';
-          }, { enableHighAccuracy: true, maximumAge: 2000 });
+            $('navStatus').textContent = err.code === 1 ? '用唔到 GPS（呢個頁面冇定位權限）。用「下一步」手動前進，或者開 GitHub Pages 版本。' : 'GPS 暫時冇訊號（隧道？），用推算位置。';
+          }, { enableHighAccuracy: true, maximumAge: 1000 });
         } catch { $('navStatus').textContent = '用唔到 GPS，用「下一步」手動前進。'; }
       } else $('navStatus').textContent = '呢部機冇 GPS 功能，用「下一步」手動前進。';
       if (navigator.wakeLock) navigator.wakeLock.request('screen').then((w) => (wake = w)).catch(() => {});
-      render();
+      timer = setInterval(tick, 1000);
     }
     function stop() {
       if (watch != null) navigator.geolocation.clearWatch(watch);
       watch = null; if (wake) wake.release().catch(() => {}); wake = null;
+      clearInterval(timer);
       try { speechSynthesis.cancel(); } catch {}
+      if (map) { try { map.remove(); } catch {} map = null; puck = null; }
+      $('navMap').hidden = true;
       $('nav').hidden = true;
     }
     // 行錯咗：收費只睇入口同出口，所以由而家位置搵收費最低、最近嘅出口
     function rescue() {
-      const opts = [...new Set(r.nodes.filter((n) => !n.startsWith('IN:') && !n.startsWith('OUT:')))];
-      const pts = Object.keys(E.edges).filter((n) => !n.startsWith('IN:'));
+      const pts = Object.keys(E.edges).filter((n) => !n.startsWith('IN:') && !n.startsWith('OUT:'));
+      $('navGrow').hidden = false;
       $('navGrow').innerHTML = `<p>你而家喺邊？揀最接近嘅位置：</p>
         <select id="rescueAt">${pts.map((n) => `<option value="${esc(n)}">${esc(E.pointOfNode(n))}（${esc(E.LINE_LABEL[E.lineOfNode(n)] || '')}）</option>`).join('')}</select>
         <div id="rescueOut"></div>`;
       const sel = $('rescueAt');
-      const passed = r.steps[Math.max(0, idx - 1)].point;
-      sel.value = r.nodes.find((n, i) => i > 0 && !n.startsWith('OUT:') && E.pointOfNode(n) === passed) || opts[0];
+      // 預設：路線上啱啱經過嘅節點
+      let guess = null;
+      if (m) for (let j = 1; j < r.nodes.length - 1; j++) if (m.nodeAt[j] <= along) guess = r.nodes[j];
+      if (!guess) { const passed = steps[Math.max(0, idx - 1)].point; guess = r.nodes.find((n, i) => i > 0 && !n.startsWith('OUT:') && E.pointOfNode(n) === passed); }
+      sel.value = guess || pts[0];
       const show = () => {
         const outs = Object.keys(E.RAMPS).filter((o) => E.RAMPS[o].kind === 'out')
           .map((o) => ({ o, path: E.shortest(sel.value, o), t: E.tollBetween(r.inId, o) }))
@@ -592,13 +822,16 @@
       };
       sel.onchange = show; show();
     }
-    $('navPrev').onclick = () => { if (idx > 1) { idx--; along = r.steps[idx - 1].km; render(); } };
-    $('navNextBtn').onclick = () => { if (idx < r.steps.length - 1) { along = r.steps[idx].km; idx++; render(); } else stop(); };
-    $('navRescue').onclick = rescue;
+    const jump = (i) => { idx = Math.max(1, Math.min(steps.length - 1, i)); along = posOf(steps[idx - 1]); placeOnRoute(true); render(); };
+    $('navPrev').onclick = () => jump(idx - 1);
+    $('navNextBtn').onclick = () => { if (idx < steps.length - 1) jump(idx + 1); else stop(); };
+    $('navList').onclick = () => openList(!listOpen);
+    $('navRescue').onclick = () => { if (!listOpen) openList(true); rescue(); };
     $('navMute').onclick = (e) => { muted = !muted; e.target.textContent = muted ? '開聲' : '靜音'; if (muted) try { speechSynthesis.cancel(); } catch {} };
     $('navEnd').onclick = stop;
-    return { start };
+    return { start, debug: () => ({ m, along, idx, steps, map }) };
   })();
+  window.ShutoNav = Nav;
 
   renderPlanForm(); renderBudgetForm(); regenerate();
 }
