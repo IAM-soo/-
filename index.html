@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-Hant-HK">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1117">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>首都高兜圈</title>
+<style>
+  :root {
+    --bg: #0d1117; --card: #161b22; --line: #30363d; --text: #e6edf3; --muted: #8b949e;
+    --accent: #f5a524; --accent-2: #3fb950; --warn: #d29922; --road: #3a4250;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f6f8fa; --card: #fff; --line: #d0d7de; --text: #1f2328; --muted: #59636e;
+            --accent: #c2410c; --accent-2: #1a7f37; --warn: #9a6700; --road: #c9d1d9; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 -apple-system, "Hiragino Sans", "PingFang HK", "Noto Sans CJK TC", sans-serif;
+         padding: env(safe-area-inset-top) 16px 40px; }
+  main { max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 18px 0 2px; }
+  .sub { color: var(--muted); margin: 0 0 16px; font-size: 13px; }
+  .list { display: grid; gap: 10px; }
+  .route { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+           cursor: pointer; text-align: left; color: inherit; font: inherit; width: 100%; }
+  .route[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .route .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .route .name { font-weight: 600; }
+  .toll { font-size: 20px; font-weight: 700; color: var(--accent-2); white-space: nowrap; }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .meta b { color: var(--text); font-weight: 600; }
+  section.detail { margin-top: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  .detail h2 { font-size: 18px; margin: 0 0 4px; }
+  svg { width: 100%; height: auto; display: block; margin: 8px 0; }
+  .lbl { fill: var(--muted); font-size: 10px; }
+  .lbl.key { fill: var(--text); font-weight: 600; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+  .stat { background: var(--bg); border-radius: 8px; padding: 8px; text-align: center; }
+  .stat .v { font-size: 18px; font-weight: 700; }
+  .stat .k { font-size: 11px; color: var(--muted); }
+  ol { padding-left: 22px; margin: 8px 0; }
+  ol li { margin: 3px 0; }
+  .ramp { font-size: 14px; margin: 6px 0; }
+  .ramp span { color: var(--muted); }
+  .warn { border-left: 3px solid var(--warn); padding: 4px 10px; margin: 6px 0; font-size: 13px; color: var(--warn); }
+  .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .btn { display: block; text-align: center; padding: 12px; border-radius: 10px; border: 1px solid var(--line);
+         background: var(--bg); color: var(--text); text-decoration: none; font: inherit; font-weight: 600; cursor: pointer; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #111; }
+  .foot { color: var(--muted); font-size: 12px; margin-top: 20px; }
+  .foot p { margin: 6px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>首都高兜圈</h1>
+  <p class="sub">起點：扇大橋．ETC 普通車．收費按入口去出口嘅最短距離計，同你實際行幾遠無關。</p>
+
+  <div class="list" id="list"></div>
+
+  <section class="detail" id="detail" hidden></section>
+
+  <div class="foot">
+    <p>收費公式：（收費距離 × 32.472 円 + 150 円）× 1.1，最低 300 円，最高 2,130 円。尾數處理以首都高官方為準。</p>
+    <p>出入口位置同距離來自維基百科各路線條目；出入口限制參考首都高官網。出發前請用首都高官方「料金・ルート検索」核對一次，同埋睇交通資訊（封路、大黒PA 封閉）。</p>
+    <p>Google Maps 唔一定跟足路線：途經點用地方名，佢有機會揀落地面路或者重新計路。一定要對住下面嘅步驟睇路牌。</p>
+  </div>
+</main>
+
+<script src="engine.js"></script>
+<script>
+(function () {
+  'use strict';
+  const E = window.ShutoEngine;
+  const routes = E.ROUTES.map(E.buildRoute)
+    .sort((a, b) => b.driveKm / b.toll - a.driveKm / a.toll);
+
+  // ---- 示意圖座標（唔係真實比例）----
+  const POS = {
+    '大井JCT': [190, 330], '大橋JCT': [105, 285], '西新宿JCT': [85, 215], '熊野町JCT': [105, 125],
+    '王子北': [165, 76], '江北JCT': [200, 62], '扇大橋C35': [218, 60], '扇大橋C36': [234, 60],
+    '千住新橋C37': [254, 62], '千住新橋C38': [268, 64], '小菅JCT': [288, 72], '堀切JCT': [303, 86],
+    '四つ木C41': [314, 102], '葛西JCT': [335, 290], '有明JCT': [268, 318], '大黒PA': [105, 470],
+    '芝浦JCT': [214, 284], '浜崎橋JCT': [204, 264], '汐留': [214, 242], '江戸橋JCT': [236, 196],
+  };
+  const LABELS = [
+    ['扇大橋C36', '扇大橋', 0, -10, true], ['千住新橋C37', '千住新橋', 14, -12, false],
+    ['江北JCT', '江北', -14, -10, false], ['王子北', '王子', -8, -10, false], ['熊野町JCT', '熊野町', -50, 0, false],
+    ['西新宿JCT', '西新宿', -50, 4, false], ['大橋JCT', '大橋', -34, 6, false], ['大井JCT', '大井', -30, 14, false],
+    ['葛西JCT', '葛西', 8, 4, false], ['有明JCT', '有明', 6, 16, false], ['大黒PA', '大黒PA', 8, 4, false],
+    ['堀切JCT', '堀切', 10, -2, false], ['四つ木C41', '四つ木', 10, 8, false], ['小菅JCT', '小菅', 6, -8, false],
+    ['江戸橋JCT', '江戸橋', 8, 0, false], ['芝浦JCT', '彩虹橋', 10, 10, false],
+  ];
+
+  function pointOf(node) {
+    if (E.RAMPS[node]) return E.RAMPS[node].at;
+    const k = node.slice(node.indexOf(':') + 1);
+    return POS[k] ? k : null;
+  }
+
+  function svgFor(route) {
+    const seen = new Set(); let base = '';
+    for (const from in E.edges) for (const e of E.edges[from]) {
+      const a = pointOf(from), b = pointOf(e.to);
+      if (!a || !b || a === b) continue;
+      const key = [a, b].sort().join('|'); if (seen.has(key)) continue; seen.add(key);
+      base += `<line x1="${POS[a][0]}" y1="${POS[a][1]}" x2="${POS[b][0]}" y2="${POS[b][1]}" stroke="var(--road)" stroke-width="6" stroke-linecap="round"/>`;
+    }
+    const pts = [];
+    for (const n of route.nodes) { const p = pointOf(n); if (p && pts[pts.length - 1] !== p) pts.push(p); }
+    const poly = pts.map((p) => POS[p].join(',')).join(' ');
+    const s = POS[route.entry.at], t = POS[route.exit.at];
+    const labels = LABELS.map(([p, txt, dx, dy, key]) =>
+      `<text class="lbl${key ? ' key' : ''}" x="${POS[p][0] + dx}" y="${POS[p][1] + dy}">${txt}</text>`).join('');
+    return `<svg viewBox="20 30 360 460" role="img" aria-label="${route.name} 路線示意圖">
+      <defs><marker id="arr" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+      ${base}
+      <polyline points="${poly}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linejoin="round"
+        marker-mid="url(#arr)" opacity="0.95"/>
+      <circle cx="${s[0]}" cy="${s[1]}" r="6" fill="var(--accent-2)"/>
+      <circle cx="${t[0]}" cy="${t[1]}" r="6" fill="none" stroke="var(--accent-2)" stroke-width="3"/>
+      ${labels}
+    </svg>`;
+  }
+
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function renderList(selected) {
+    document.getElementById('list').innerHTML = routes.map((r) => `
+      <button class="route" data-id="${r.id}" aria-pressed="${r.id === selected}">
+        <div class="top"><span class="name">${esc(r.name)}</span><span class="toll">${r.toll.toLocaleString()} 円</span></div>
+        <div class="meta">實際行 <b>${r.driveKm} km</b>．每 100 円行 <b>${(r.driveKm / r.toll * 100).toFixed(1)} km</b></div>
+      </button>`).join('');
+  }
+
+  function renderDetail(id) {
+    const r = routes.find((x) => x.id === id);
+    const el = document.getElementById('detail');
+    el.hidden = false;
+    el.innerHTML = `
+      <h2>${esc(r.name)}</h2>
+      <div class="meta">${esc(r.desc)}</div>
+      ${svgFor(r)}
+      <div class="stats">
+        <div class="stat"><div class="v">${r.toll.toLocaleString()} 円</div><div class="k">預計收費</div></div>
+        <div class="stat"><div class="v">${r.driveKm} km</div><div class="k">實際行駛</div></div>
+        <div class="stat"><div class="v">${r.tollKm} km</div><div class="k">收費距離</div></div>
+      </div>
+      <div class="ramp">🟢 入：${esc(r.entry.label)} <span>${r.entry.code}</span></div>
+      <div class="ramp">⭕ 出：${esc(r.exit.label)} <span>${r.exit.code}</span></div>
+      ${r.notes.map((n) => `<div class="warn">⚠ ${esc(n)}</div>`).join('')}
+      <ol>${r.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
+      <div class="btns">
+        <a class="btn primary" href="${E.gmapsUrl(r)}" target="_blank" rel="noopener">喺 Google Maps 開啟</a>
+        <button class="btn" id="copy">複製步驟</button>
+      </div>`;
+    document.getElementById('copy').onclick = async (ev) => {
+      const text = `${r.name}（${r.toll} 円，${r.driveKm} km）\n` + r.steps.map((s, i) => `${i + 1}. ${s}`).join('\n');
+      try { await navigator.clipboard.writeText(text); ev.target.textContent = '已複製'; }
+      catch { ev.target.textContent = '複製唔到'; }
+    };
+  }
+
+  function select(id) {
+    renderList(id); renderDetail(id);
+    try { localStorage.setItem('shuto-route', id); } catch {}
+  }
+
+  document.getElementById('list').addEventListener('click', (e) => {
+    const b = e.target.closest('.route'); if (b) select(b.dataset.id);
+  });
+
+  let start = routes[0].id;
+  try { const s = localStorage.getItem('shuto-route'); if (s && routes.some((r) => r.id === s)) start = s; } catch {}
+  select(start);
+})();
+</script>
+</body>
+</html>
