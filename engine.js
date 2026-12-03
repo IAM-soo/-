@@ -241,6 +241,9 @@
         steps.push({ km: r, point: '大黒PA', text: '入大黒PA 休息，之後跟「東京方面」出返灣岸線' });
       } else if (lineOfNode(a) !== lineOfNode(b)) {
         steps.push({ km: r, point: pointOfNode(b), text: `${pointOfNode(b)} 轉「${LINE_LABEL[lineOfNode(b)]}」` });
+      } else if (pointOfNode(b).endsWith('JCT') && !(nodes[i + 1] && lineOfNode(nodes[i + 1]) !== lineOfNode(b) && !nodes[i + 1].startsWith('OUT:'))) {
+        // 經過 JCT 但唔轉線：都要講，導航同 Google Maps 先唔會走捷徑
+        steps.push({ km, point: pointOfNode(b), pass: true, text: `${pointOfNode(b)} 直行（${LINE_LABEL[lineOfNode(b)]}）` });
       }
     }
     // 經過自己入口所屬嘅 IC 但唔落：提醒
@@ -327,18 +330,29 @@
   }
 
   // ---- Google Maps ---------------------------------------------------
+  // 一條連結最多 9 個途經點 + 終點，所以長路線拆開幾段。每段由「而家位置」出發，
+  // 段與段之間唔重疊（重疊嘅話 Google 會叫你掉頭返去上一段終點）。
   const GNAME = (p) => p.endsWith('JCT') ? p.replace('JCT', 'ジャンクション') : p === '大黒PA' ? '大黒パーキングエリア' : null;
-  function gmapsUrl(route) {
-    let wp = route.steps.slice(1, -1).map((s) => GNAME(s.point)).filter(Boolean);
-    wp = wp.filter((w, i) => w !== wp[i - 1]);
-    if (wp.length > 8) wp = Array.from({ length: 8 }, (_, i) => wp[Math.round((i * (wp.length - 1)) / 7)]);
-    const p = new URLSearchParams({
-      api: '1', travelmode: 'driving',
-      destination: `首都高 ${route.exit.ic}出入口`,
-      waypoints: [`首都高 ${route.entry.ic}入口`, ...wp].join('|'),
-    });
-    return 'https://www.google.com/maps/dir/?' + p.toString().replace(/%7C/g, '|');
+  const SHORT = (p) => p.replace('JCT', '');
+  const PER_LEG = 10; // 9 個途經點 + 1 個終點
+  function gmapsLegs(route) {
+    const seq = [{ q: `首都高 ${route.entry.ic}入口`, name: route.entry.ic }];
+    for (const s of route.steps.slice(1, -1)) {
+      const q = GNAME(s.point);
+      if (q && seq[seq.length - 1].q !== q) seq.push({ q, name: SHORT(s.point) });
+    }
+    seq.push({ q: `首都高 ${route.exit.ic}出入口`, name: route.exit.ic });
+    const legs = [];
+    for (let i = 0; i < seq.length; i += PER_LEG) {
+      const part = seq.slice(i, i + PER_LEG);
+      const p = new URLSearchParams({ api: '1', travelmode: 'driving', destination: part[part.length - 1].q });
+      if (part.length > 1) p.set('waypoints', part.slice(0, -1).map((x) => x.q).join('|'));
+      legs.push({ url: 'https://www.google.com/maps/dir/?' + p.toString().replace(/%7C/g, '|'),
+        from: part[0].name, to: part[part.length - 1].name, count: part.length });
+    }
+    return legs;
   }
+  const gmapsUrl = (route) => gmapsLegs(route)[0].url;
 
   // ---- 租車預算 ------------------------------------------------------
   const BUDGET_DEFAULTS = {
@@ -408,7 +422,7 @@
 
   const api = {
     IC_XY, hav, surfaceKm, ROAD_FACTOR, TOLL, tollFor, LINES, LINE_LABEL, edges, RAMPS, ICS, POINT_XY, APPROX, shortest, tollBetween,
-    generate, entriesFor, makeRoute, gmapsUrl, BUDGET_DEFAULTS, TIMES, timesPlans, budgetFor, hoursFor,
+    generate, entriesFor, makeRoute, gmapsUrl, gmapsLegs, BUDGET_DEFAULTS, TIMES, timesPlans, budgetFor, hoursFor,
     maxKmForHours, SEGMENTS, segmentsOf, pointOfNode, lineOfNode,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

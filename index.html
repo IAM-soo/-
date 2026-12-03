@@ -66,6 +66,7 @@
   .stat .k { font-size: 11px; color: var(--muted); }
   ol.steps { padding-left: 0; list-style: none; margin: 8px 0; }
   ol.steps li { display: grid; grid-template-columns: 4.2em 1fr; gap: 6px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+  ol.steps li.pass { color: var(--muted); font-size: 13px; padding: 2px 0; }
   ol.steps .km { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   .ramp { font-size: 14px; margin: 6px 0; }
   .warn { border-left: 3px solid var(--warn); padding: 4px 10px; margin: 6px 0; font-size: 13px; color: var(--warn); }
@@ -287,8 +288,9 @@
     const poly = seq.map((n) => P(n).join(',')).join(' ');
     const s = P(r.entry.at), t = P(r.exit.at);
     const labels = [['江北JCT', '江北'], ['堀切JCT', '堀切'], ['葛西JCT', '葛西'], ['大井JCT', '大井'], ['西新宿JCT', '西新宿'],
-      ['有明JCT', '有明'], ['江戸橋JCT', '江戸橋'], ['芝浦JCT', '彩虹橋'], ['大黒PA', '大黒PA'], ['熊野町JCT', '池袋'], ['三宅坂JCT', '霞が関']]
-      .map(([p, txt]) => { const [x, y] = P(p); return `<text class="lbl" x="${x + 7}" y="${y + 3}">${txt}</text>`; }).join('');
+      ['有明JCT', '有明'], ['江戸橋JCT', '江戸橋'], ['芝浦JCT', '芝浦'], ['大黒PA', '大黒PA'], ['熊野町JCT', '池袋'], ['三宅坂JCT', '霞が関']]
+      .map(([p, txt]) => { const [x, y] = P(p); return `<text class="lbl" x="${x + 7}" y="${y + 3}">${txt}</text>`; }).join('')
+      + (() => { const a = P('芝浦JCT'), b = P('有明JCT'); return `<text class="lbl" x="${(a[0] + b[0]) / 2 - 8}" y="${(a[1] + b[1]) / 2 + 14}">彩虹橋</text>`; })();
     return `<svg class="map" viewBox="0 0 ${XY.w.toFixed(0)} ${XY.h.toFixed(0)}" role="img" aria-label="路線地圖">
       <defs><marker id="arr" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="4" markerHeight="4" orient="auto">
         <path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
@@ -335,13 +337,17 @@
       <div class="ramp">落：${esc(r.exit.label)} <span class="meta">${r.exit.code}．返出發點 ${r.back} km</span></div>
       <p class="hint">地面路距離係直線距離 × 1.3 嘅估算，入口位置都係大約。</p>
       ${r.notes.map((n) => `<div class="warn">⚠ ${esc(n)}</div>`).join('')}
-      <ol class="steps">${r.steps.map((s) => `<li><span class="km">${s.km.toFixed(1)} km</span><span>${esc(s.text)}</span></li>`).join('')}</ol>
+      <ol class="steps">${r.steps.map((s) => `<li class="${s.pass ? 'pass' : ''}"><span class="km">${s.km.toFixed(1)} km</span><span>${esc(s.text)}</span></li>`).join('')}</ol>
       <div class="btns">
         <button class="btn primary" id="startNav">開始導航</button>
-        <a class="btn" href="${E.gmapsUrl(r)}" target="_blank" rel="noopener">Google Maps</a>
         <button class="btn" id="copy">複製步驟</button>
         <button class="btn" id="saveTrip">記錄呢次行程</button>
-      </div>`;
+      </div>
+      <div class="lab" style="margin-top:14px">用 Google Maps 導航（路線太長，拆咗 ${E.gmapsLegs(r).length} 段：行完一段先開下一段）</div>
+      <div class="btns" style="grid-template-columns:1fr;margin-top:6px">
+        ${E.gmapsLegs(r).map((l, i, a) => `<a class="btn" href="${l.url}" target="_blank" rel="noopener">第 ${i + 1}${a.length > 1 ? '/' + a.length : ''} 段：${esc(l.from)} → ${esc(l.to)}</a>`).join('')}
+      </div>
+      <p class="hint">要用 Google Maps App 開：手機瀏覽器版最多只得 3 個途經點，會唔跟路線。</p>`;
     $('copy').onclick = async (ev) => {
       try { await navigator.clipboard.writeText(stepsText(r)); ev.target.textContent = '已複製'; } catch { ev.target.textContent = '複製唔到'; }
     };
