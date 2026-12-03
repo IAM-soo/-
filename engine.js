@@ -241,15 +241,38 @@
   // ---- 租車預算 ------------------------------------------------------
   // 預設數字只係估計，用家要按自己用開嘅公司改。
   const BUDGET_DEFAULTS = {
-    mode: 'rental',       // 'rental' 租車公司 | 'share' Car share | 'own' 自己架車
+    mode: 'rental',       // 'rental' 租車公司 | 'share' Times Car | 'own' 自己架車
     people: 1,
     surfaceKm: 10,        // 由取車點去入口、出口返還車點嘅地面路
     avgKmh: 55,           // 夜晚首都高平均車速
     bufferMin: 30,        // 取車、還車、入油嘅時間
     kmPerL: 15, fuelYen: 165,
     rentalBase: 5500, rentalHours: 6, rentalExtraPerHour: 1100, insurance: 1100, etcCard: 330,
-    sharePer15: 220, shareCap: 2500, sharePerKm: 0,
+    timesClass: 'basic', timesPerKm: 20,
   };
+
+  // Times Car（タイムズカー）2025-12 起嘅收費：油費已包。
+  // 時間收費：每 15 分鐘，行超過 20 km 先收距離費。
+  // 套票：距離費由第 1 km 起計。夜間套票 18:00 至翌日 9:00。
+  const TIMES = {
+    basic:   { name: 'ベーシック', per15: 220, pack6: 4290, night: 2640 },
+    middle:  { name: 'ミドル',     per15: 330, pack6: 6490, night: 3960 },
+    premium: { name: 'プレミアム', per15: 440, pack6: 8690, night: 5280 },
+  };
+  const TIMES_FREE_KM = 20;
+
+  function timesPlans(km, hours, cls, perKm) {
+    const t = TIMES[cls] || TIMES.basic;
+    const q = Math.ceil(hours * 4);
+    const plans = [
+      { name: '時間收費', time: q * t.per15, distance: Math.round(Math.max(0, km - TIMES_FREE_KM) * perKm) },
+    ];
+    if (hours <= 6) plans.push({ name: '6 小時套票', time: t.pack6, distance: Math.round(km * perKm) });
+    if (hours <= 15) plans.push({ name: '夜間套票（18:00–9:00）', time: t.night, distance: Math.round(km * perKm) });
+    for (const p of plans) p.total = p.time + p.distance;
+    plans.sort((a, b) => a.total - b.total);
+    return plans;
+  }
 
   function budgetFor(route, opt) {
     const o = { ...BUDGET_DEFAULTS, ...opt };
@@ -264,8 +287,10 @@
       b.fuel = fuel;
       b.extras = o.insurance + o.etcCard;
     } else if (o.mode === 'share') {
-      b.time = Math.min(o.shareCap, Math.ceil(hours * 4) * o.sharePer15);
-      b.distance = Math.round(km * o.sharePerKm); // 油費已包，有啲套票另收距離費
+      b.plans = timesPlans(km, hours, o.timesClass, o.timesPerKm);
+      b.plan = b.plans[0].name;
+      b.time = b.plans[0].time;
+      b.distance = b.plans[0].distance;
     } else {
       b.fuel = fuel;
     }
@@ -274,7 +299,7 @@
     return b;
   }
 
-  const api = { TOLL, tollFor, edges, RAMPS, ROUTES, shortest, buildRoute, gmapsUrl, BUDGET_DEFAULTS, budgetFor };
+  const api = { TOLL, tollFor, edges, RAMPS, ROUTES, shortest, buildRoute, gmapsUrl, BUDGET_DEFAULTS, budgetFor, TIMES, timesPlans };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ShutoEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

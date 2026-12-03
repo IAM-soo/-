@@ -57,7 +57,7 @@
   .seg button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
   .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
   .fields label { font-size: 12px; color: var(--muted); display: grid; gap: 2px; }
-  .fields input { font: inherit; font-size: 16px; padding: 8px; border-radius: 8px; border: 1px solid var(--line);
+  .fields input, .fields select { font: inherit; font-size: 16px; padding: 8px; border-radius: 8px; border: 1px solid var(--line);
                   background: var(--bg); color: var(--text); width: 100%; }
   .fields [hidden] { display: none; }
   .hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
@@ -81,7 +81,7 @@
     <summary>租車預算設定</summary>
     <div class="seg" id="mode">
       <button data-mode="rental">租車公司</button>
-      <button data-mode="share">Car share</button>
+      <button data-mode="share">Times Car</button>
       <button data-mode="own">自己架車</button>
     </div>
     <div class="fields">
@@ -90,9 +90,12 @@
       <label data-for="rental">超時每小時（円）<input type="number" inputmode="numeric" id="rentalExtraPerHour"></label>
       <label data-for="rental">免責補償（円）<input type="number" inputmode="numeric" id="insurance"></label>
       <label data-for="rental">ETC 卡租借（円）<input type="number" inputmode="numeric" id="etcCard"></label>
-      <label data-for="share">每 15 分鐘（円）<input type="number" inputmode="numeric" id="sharePer15"></label>
-      <label data-for="share">夜間套票封頂（円）<input type="number" inputmode="numeric" id="shareCap"></label>
-      <label data-for="share">距離費每 km（円）<input type="number" inputmode="decimal" id="sharePerKm"></label>
+      <label data-for="share">車種（每 15 分鐘）<select id="timesClass">
+        <option value="basic">ベーシック 220円</option>
+        <option value="middle">ミドル 330円</option>
+        <option value="premium">プレミアム 440円</option>
+      </select></label>
+      <label data-for="share">距離費每 km（円）<input type="number" inputmode="decimal" id="timesPerKm"></label>
       <label data-for="rental own">油耗（km/L）<input type="number" inputmode="decimal" id="kmPerL"></label>
       <label data-for="rental own">油價（円/L）<input type="number" inputmode="numeric" id="fuelYen"></label>
       <label>地面路來回（km）<input type="number" inputmode="decimal" id="surfaceKm"></label>
@@ -175,11 +178,10 @@
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   // ---- 預算設定 ----
-  const FIELDS = ['rentalBase', 'rentalHours', 'rentalExtraPerHour', 'insurance', 'etcCard', 'sharePer15',
-    'shareCap', 'sharePerKm', 'kmPerL', 'fuelYen', 'surfaceKm', 'avgKmh', 'bufferMin', 'people'];
+  const FIELDS = ['rentalBase', 'rentalHours', 'rentalExtraPerHour', 'insurance', 'etcCard', 'timesPerKm', 'kmPerL', 'fuelYen', 'surfaceKm', 'avgKmh', 'bufferMin', 'people'];
   const HINTS = {
     rental: '油費按實際里數計（還車前要入滿油）。預設係小型車 6 小時嘅估計價錢，請按你租嘅公司改。',
-    share: 'Car share 通常已包油費。預設係估計數字，請按你用嘅服務同套票改；有啲長時間套票會另收距離費。',
+    share: 'Times Car 已包油費同保險。時間收費行超過 20 km 先收距離費；6 小時套票同夜間套票（18:00–9:00）由第 1 km 起收。App 會自動揀最平嘅計法。會員折扣、ETC 卡同免責補償制度未計。',
     own: '只計高速費同油費。',
   };
   let opt = { ...E.BUDGET_DEFAULTS };
@@ -192,6 +194,7 @@
     for (const b of document.querySelectorAll('#mode button')) b.setAttribute('aria-pressed', b.dataset.mode === opt.mode);
     for (const l of document.querySelectorAll('.fields label[data-for]')) l.hidden = !l.dataset.for.split(' ').includes(opt.mode);
     for (const f of FIELDS) { const el = document.getElementById(f); if (document.activeElement !== el) el.value = opt[f]; }
+    document.getElementById('timesClass').value = opt.timesClass;
     document.getElementById('modeHint').textContent = HINTS[opt.mode];
   }
 
@@ -210,11 +213,12 @@
     const b = E.budgetFor(r, opt);
     const rows = [['首都高收費', b.toll]];
     if (opt.mode === 'rental') rows.push([`租金（${hrs(b.hours)}）`, b.time], ['免責補償 + ETC 卡', b.extras]);
-    if (opt.mode === 'share') rows.push([`時間費（${hrs(b.hours)}）`, b.time]);
-    if (b.distance) rows.push([`距離費（${b.km} km）`, b.distance]);
+    if (opt.mode === 'share') rows.push([`Times ${E.TIMES[opt.timesClass].name}：${b.plan}（${hrs(b.hours)}）`, b.time]);
+    if (b.distance) rows.push([opt.mode === 'share' && b.plan === '時間收費' ? `距離費（${b.km} km，頭 20 km 免費）` : `距離費（${b.km} km）`, b.distance]);
     if (b.fuel) rows.push([`油費（${b.km} km ÷ ${opt.kmPerL} km/L）`, b.fuel]);
     return `<table class="bd">${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${yen(v)}</td></tr>`).join('')}
-      <tr class="sum"><td>總數${opt.people > 1 ? `（每人 ${yen(b.perPerson)}）` : ''}</td><td>${yen(b.total)}</td></tr></table>`;
+      <tr class="sum"><td>總數${opt.people > 1 ? `（每人 ${yen(b.perPerson)}）` : ''}</td><td>${yen(b.total)}</td></tr></table>
+      ${b.plans && b.plans.length > 1 ? `<p class="hint">其他計法：${b.plans.slice(1).map((p) => `${esc(p.name)} ${yen(p.total + b.toll)}`).join('．')}</p>` : ''}`;
   }
 
   function renderDetail(id) {
@@ -264,6 +268,7 @@
     if ((e.target.id === 'kmPerL' || e.target.id === 'avgKmh' || e.target.id === 'people') && v <= 0) return;
     opt[e.target.id] = v; refresh();
   });
+  document.getElementById('timesClass').addEventListener('change', (e) => { opt.timesClass = e.target.value; refresh(); });
   document.getElementById('reset').addEventListener('click', () => { opt = { ...E.BUDGET_DEFAULTS, mode: opt.mode }; refresh(); });
   renderSettings();
 
