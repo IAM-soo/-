@@ -265,7 +265,9 @@
   // ---- 兜圈生成器 ----------------------------------------------------
   // 由指定入口出發，喺 km 上限之內搵最長嘅合法路線，出口收費唔超過上限，
   // 必經 tag 全部要經過。每條有方向嘅路段最多行一次。
-  function generate({ entries, maxKm, maxKmFor, tollCap = 300, must = [], limit = 6, budget = 400000 }) {
+  const MAX_USE = 2;
+  const REPEAT_PENALTY = 0.5; // 重複行嘅路段只計一半分，優先揀少重複嘅路線
+  function generate({ entries, maxKm, maxKmFor, tollCap = 300, must = [], limit = 6, budget = 600000, stopKm = 0 }) {
     const results = [];
     let expansions = 0;
     const outs = Object.keys(RAMPS).filter((r) => RAMPS[r].kind === 'out');
@@ -276,14 +278,16 @@
         return t && t.toll <= tollCap;
       }));
       if (!okOut.size) continue;
-      const used = new Set();
+      const used = new Map(); // 有方向路段 -> 用咗幾次（最多 MAX_USE 次，等經典「兜一圈返嚟再過入口」得）
       const path = [inId];
       const kmCap = maxKmFor ? maxKmFor(inId) : maxKm;
       if (!(kmCap > 0)) continue;
       const best = new Map(); // key: 出口 + tags -> 最長
       let lastZero = false;
-      (function dfs(node, km, tagCount) {
-        if (++expansions > budget) return;
+      let local = 0; // 每個入口各自有搜尋上限，唔好俾第一個入口用晒
+      (function dfs(node, km, repKm, extra) {
+        expansions++;
+        if (++local > budget) return;
         for (const e of edges[node] || []) {
           if (e.to.startsWith('OUT:')) {
             if (!okOut.has(e.to)) continue;
@@ -294,26 +298,29 @@
             }
             if (!must.every((m) => tags.has(m))) continue;
             const key = e.to + '|' + [...tags].sort().join(',');
-            if (!best.has(key) || best.get(key).km < km) best.set(key, { km, nodes: [...path, e.to] });
+            const score = km - REPEAT_PENALTY * repKm;
+            if (!best.has(key) || best.get(key).score < score) best.set(key, { score, repKm, nodes: [...path, e.to] });
             continue;
           }
           const k = node + '>' + e.to;
-          if (e.km > 0 && used.has(k)) continue;
+          if (e.km > 0 && (used.get(k) || 0) >= MAX_USE) continue;
           // 喺同一個 JCT 連續轉兩次線 = 掉頭，現實做唔到
           if (e.km === 0 && lastZero && !node.startsWith('IN:')) continue;
-          if (km + e.km > kmCap) continue;
-          if (e.km > 0) used.add(k);
+          const add = e.tag === 'daikoku' ? stopKm : 0; // 大黒PA 休息時間折算做里數
+          if (km + e.km + extra + add > kmCap) continue;
+          const again = e.km > 0 && (used.get(k) || 0) > 0;
+          if (e.km > 0) used.set(k, (used.get(k) || 0) + 1);
           path.push(e.to);
           const saved = lastZero; lastZero = e.km === 0;
-          dfs(e.to, km + e.km, tagCount);
+          dfs(e.to, km + e.km, repKm + (again ? e.km : 0), extra + add);
           lastZero = saved;
           path.pop();
-          if (e.km > 0) used.delete(k);
+          if (e.km > 0) used.set(k, used.get(k) - 1);
         }
-      })(inId, 0, 0);
-      for (const v of best.values()) results.push(makeRoute(v.nodes));
+      })(inId, 0, 0, 0);
+      for (const v of best.values()) results.push({ ...makeRoute(v.nodes), score: v.score, repeatKm: Math.round(v.repKm * 10) / 10 });
     }
-    results.sort((a, b) => b.driveKm - a.driveKm || a.toll - b.toll);
+    results.sort((a, b) => b.score - a.score || a.toll - b.toll);
     // 揀有分別嘅結果：tags 組合唔同，或者里數差 8 km 以上
     const picked = [];
     for (const r of results) {
@@ -322,7 +329,7 @@
       picked.push(r);
       if (picked.length >= limit) break;
     }
-    return { routes: picked, expansions, truncated: expansions > budget };
+    return { routes: picked, expansions };
   }
 
   function entriesFor(ic) {

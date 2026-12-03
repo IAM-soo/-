@@ -225,17 +225,45 @@
   let routes = [], current = null;
 
   // ---------- 生成 ----------
-  function regenerate() {
+  // 用某套條件生成路線（唔改 plan）
+  function build(p) {
+    const saved = plan; plan = p;
+    try {
     const o = originXY();
     const entries = nearby().filter((x) => !plan.off.includes(x.ic)).flatMap((x) => E.entriesFor(x.ic));
     const maxKmFor = (inId) => E.maxKmForHours(plan.hours, opt, 2 * E.surfaceKm(o, E.IC_XY[E.RAMPS[inId].ic]));
-    const res = E.generate({ entries, maxKmFor, tollCap: plan.tollCap, must: plan.must, limit: 10 });
-    routes = res.routes.map((r) => {
+    const res = E.generate({ entries, maxKmFor, tollCap: plan.tollCap, must: plan.must, limit: 10, stopKm: (30 / 60) * opt.avgKmh });
+    return res.routes.map((r) => {
       const toIn = E.surfaceKm(o, E.IC_XY[r.entry.ic]), back = E.surfaceKm(E.IC_XY[r.exit.ic], o);
       const x = { ...r, toIn, back, surfaceKm: Math.round((toIn + back) * 10) / 10 };
       return { ...x, b: E.budgetFor(x, opt) };
     })
       .filter((r) => r.b.hours <= plan.hours + 0.01);
+    } finally { plan = saved; }
+  }
+
+  // 砌唔到嘅時候，試下放寬唔同條件，搵出最少改動嘅建議
+  function suggestions() {
+    const caps = [300, 400, 600, 1000], radii = [3, 5, 8, 15];
+    const tries = [];
+    for (const h of [plan.hours + 0.5, plan.hours + 1, plan.hours + 2]) if (h <= 8) tries.push([`時間加到 ${h} 小時`, { hours: h }]);
+    const nc = caps.find((c) => c > plan.tollCap); if (nc) tries.push([`收費上限加到 ${nc} 円`, { tollCap: nc }]);
+    for (const m of plan.must) tries.push([`唔使一定經${TAG_NAME[m]}`, { must: plan.must.filter((x) => x !== m) }]);
+    if (plan.off.length) tries.push(['用返全部附近入口', { off: [] }]);
+    const nr = radii.find((x) => x > plan.radius); if (nr) tries.push([`搵 ${nr} km 內嘅入口`, { radius: nr }]);
+    const out = [];
+    for (const [label, change] of tries) {
+      const r = build({ ...plan, ...change });
+      if (r.length) out.push({ label, change, best: Math.max(...r.map((x) => x.driveKm)) });
+      if (out.length >= 4) break;
+    }
+    return out;
+  }
+
+  let sugg = [];
+  function regenerate() {
+    routes = build(plan);
+    sugg = routes.length ? [] : suggestions();
     if (plan.sort === 'value') routes.sort((a, b) => a.b.total / a.driveKm - b.b.total / b.driveKm);
     if (!routes.some((r) => r.id === current)) current = routes[0] && routes[0].id;
     store.set('shuto-plan', plan);
@@ -250,7 +278,12 @@
   function renderList() {
     const el = $('list');
     if (!routes.length) {
-      el.innerHTML = `<div class="panel empty">${nearby().length ? '揀嘅條件砌唔到路線。試下加長時間、加高收費上限、減少必經地方，或者搵遠啲嘅入口。' : `${plan.radius} km 內冇呢個 App 識嘅首都高入口，試下搵遠啲。`}</div>`;
+      el.innerHTML = `<div class="panel empty">${nearby().length ? '呢啲條件砌唔到路線。' : `${plan.radius} km 內冇呢個 App 識嘅首都高入口。`}
+        ${sugg.length ? `改其中一樣就得：<div class="btns" style="grid-template-columns:1fr">${sugg.map((x, i) =>
+          `<button class="btn" data-sugg="${i}">${esc(x.label)}（最遠 ${x.best} km）</button>`).join('')}</div>` : '試下放寬時間、收費上限或者必經地方。'}</div>`;
+      el.querySelectorAll('[data-sugg]').forEach((b) => b.onclick = () => {
+        Object.assign(plan, sugg[+b.dataset.sugg].change); renderPlanForm(); regenerate();
+      });
       return;
     }
     el.innerHTML = routes.map((r) => `
