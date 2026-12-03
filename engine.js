@@ -1,93 +1,183 @@
-// 首都高兜圈計價引擎
-// 數據來源：維基百科各路線出入口表（km 位置）、首都高官方出入口限制說明。
-// 只模擬咗扇大橋附近兜圈會用到嘅路段，唔係成個首都高網絡。
+// 首都高兜圈引擎 v2
+// 數據來源：維基百科各路線出入口表（km 位置）同 JCT 條目座標、首都高官方出入口限制說明。
+// OpenStreetMap 喺開發環境攞唔到，所以路網係人手由出入口表砌，只包括北東部、灣岸、都心一帶。
+// 標咗 note 嘅接駁或者距離未核實。
 
 (function (root) {
   'use strict';
 
   // ---- 收費 ----------------------------------------------------------
-  // ETC 普通車：(料金距離 × 32.472 円/km + 150 円) × 1.1，下限 300、上限 2,130。
-  // 2026-10-01 起嘅單價（維基百科註釋）。尾數處理以官方為準，呢度四捨五入到 10 円。
+  // ETC 普通車：(料金距離 × 32.472 円/km + 150 円) × 1.1，下限 300、上限 2,130（2026-10-01 起）。
   const TOLL = { perKm: 32.472, base: 150, tax: 1.1, min: 300, max: 2130 };
-
   function tollFor(km) {
     const raw = (km * TOLL.perKm + TOLL.base) * TOLL.tax;
-    const rounded = Math.round(raw / 10) * 10;
-    return Math.min(TOLL.max, Math.max(TOLL.min, rounded));
+    return Math.min(TOLL.max, Math.max(TOLL.min, Math.round(raw / 10) * 10));
   }
 
-  // ---- 路網 ----------------------------------------------------------
-  // 中央環狀線（C2）：km 由大井JCT 起計，外回り（順時針）= km 增加方向。
-  const C2 = [
-    ['大井JCT', 0.0], ['大橋JCT', 9.4], ['西新宿JCT', 13.0], ['熊野町JCT', 20.4],
-    ['王子北', 26.1], ['江北JCT', 27.9], ['扇大橋C35', 28.4], ['扇大橋C36', 29.4],
-    ['千住新橋C37', 31.4], ['千住新橋C38', 32.4], ['小菅JCT', 33.6], ['堀切JCT', 34.8],
-    ['四つ木C41', 35.7], ['葛西JCT', 46.9],
-  ];
-  // 灣岸線：km 由幸浦起計，西行（橫濱方面）= km 減少方向。
-  const BAY = [
-    ['大黒PA', 17.4], ['大井JCT', 41.1], ['有明JCT', 44.9], ['葛西JCT', 50.9],
-  ];
+  // ---- 路線（每條線兩個方向）------------------------------------------
+  // up：km 增加方向，down：km 減少方向
+  const LINES = {
+    C2: { up: 'C2o', down: 'C2i', pts: [
+      ['大井JCT', 0], ['大橋JCT', 9.4], ['西新宿JCT', 13.0], ['熊野町JCT', 20.4], ['板橋JCT', 21.4],
+      ['王子南', 25.4], ['王子北', 26.1], ['江北JCT', 27.9], ['扇大橋C35', 28.4], ['扇大橋C36', 29.4],
+      ['千住新橋C37', 31.4], ['千住新橋C38', 32.4], ['小菅JCT', 33.6], ['小菅', 34.1], ['堀切JCT', 34.8],
+      ['四つ木C41', 35.7], ['四つ木C42', 36.6], ['平井大橋', 38.3], ['小松川JCT', 40.5], ['船堀橋', 42.2],
+      ['清新町', 44.4], ['葛西JCT', 46.9]] },
+    B: { up: 'BE', down: 'BW', pts: [
+      ['大黒PA', 17.4], ['東海JCT', 38.6], ['大井JCT', 41.1], ['有明JCT', 44.9], ['東雲JCT', 45.9],
+      ['辰巳JCT', 47.6], ['葛西JCT', 50.9]] },
+    C1: { up: 'C1o', down: 'C1i', ring: 14.3, pts: [
+      ['江戸橋JCT', 0], ['京橋JCT', 1.0], ['汐留', 3.2], ['浜崎橋JCT', 4.3], ['一ノ橋JCT', 6.6],
+      ['谷町JCT', 8.0], ['三宅坂JCT', 10.2], ['竹橋JCT', 12.3], ['神田橋JCT', 13.3]] },
+    M: { up: 'Mn', down: 'Ms', pts: [
+      ['江戸橋JCT', 0], ['箱崎JCT', 0.9], ['両国JCT', 2.1], ['駒形', 4.0], ['向島606', 6.2], ['向島607', 6.3],
+      ['堤通609', 7.5], ['堤通610', 8.5], ['堀切JCT', 9.5]] },
+    F: { up: 'Fs', down: 'Fn', pts: [['箱崎JCT', 0], ['辰巳JCT', 5.6]] },
+    D: { up: 'De', down: 'Dw', pts: [['芝浦JCT', 0], ['有明JCT', 5.0]] },
+    H: { up: 'Hs', down: 'Hn', pts: [['浜崎橋JCT', 0], ['芝浦JCT', 1.0]], note: '浜崎橋JCT–芝浦JCT 距離係估算' },
+  };
 
-  const edges = {}; // from -> [{to, km, note}]
-  function addEdge(from, to, km, note) {
-    (edges[from] = edges[from] || []).push({ to, km: Math.round(km * 10) / 10, note });
+  const LINE_LABEL = {
+    C2o: '中央環状線 外回り', C2i: '中央環状線 内回り',
+    BW: '湾岸線 羽田・横浜方面', BE: '湾岸線 浦安・東関道方面',
+    C1o: '都心環状線 外回り（霞が関・竹橋方面）', C1i: '都心環状線 内回り（銀座・江戸橋方面）',
+    Mn: '6号向島線 向島・堀切方面', Ms: '6号向島線 箱崎・江戸橋方面',
+    Fs: '9号深川線 辰巳・湾岸線方面', Fn: '9号深川線 箱崎方面',
+    De: '11号台場線（レインボーブリッジ）有明方面', Dw: '11号台場線（レインボーブリッジ）芝浦方面',
+    Hn: '1号羽田線 浜崎橋・都心方面', Hs: '1号羽田線 芝浦・台場方面',
+  };
+
+  // 座標：維基百科 JCT 條目（大井、浜崎橋、熊野町精度較低）；標 * 嘅係估計
+  const COORDS = {
+    '三宅坂JCT': [35.680556, 139.743333], '両国JCT': [35.6908, 139.7892], '堀切JCT': [35.74417, 139.82356],
+    '大井JCT': [35.61, 139.76], '大橋JCT': [35.652083, 139.687417], '大黒PA': [35.46, 139.68],
+    '小松川JCT': [35.698972, 139.860694], '小菅JCT': [35.75414, 139.82092], '有明JCT': [35.6311, 139.7842],
+    '東雲JCT': [35.63806, 139.797056], '板橋JCT': [35.75056, 139.70944], '江北JCT': [35.766056, 139.762583],
+    '江戸橋JCT': [35.684028, 139.778639], '浜崎橋JCT': [35.65, 139.76], '熊野町JCT': [35.74, 139.71],
+    '竹橋JCT': [35.69206, 139.75639], '箱崎JCT': [35.681472, 139.786472], '芝浦JCT': [35.648333, 139.757778],
+    '葛西JCT': [35.647, 139.85058], '谷町JCT': [35.666389, 139.738611], '辰巳JCT': [35.64444, 139.81306],
+    '西新宿JCT': [35.6905, 139.684], '一ノ橋JCT': [35.6545, 139.7385], '東海JCT': [35.597, 139.757],
+    '神田橋JCT': [35.6905, 139.7635], '京橋JCT': [35.677, 139.771], '汐留': [35.664, 139.762],
+  };
+  const APPROX = new Set(['西新宿JCT', '一ノ橋JCT', '東海JCT', '神田橋JCT', '京橋JCT', '汐留']);
+
+  // ---- 圖 ------------------------------------------------------------
+  const edges = {}; // from -> [{to, km, note, tag}]
+  function addEdge(from, to, km, note, tag) {
+    (edges[from] = edges[from] || []).push({ to, km: Math.round(km * 10) / 10, note, tag });
   }
-  function addLine(prefixUp, prefixDown, pts) {
-    for (let i = 0; i + 1 < pts.length; i++) {
-      const [a, ka] = pts[i], [b, kb] = pts[i + 1];
-      const d = Math.abs(kb - ka);
-      addEdge(prefixUp + a, prefixUp + b, d);
-      addEdge(prefixDown + b, prefixDown + a, d);
+  const pointOfNode = (n) => n.slice(n.indexOf(':') + 1);
+  const lineOfNode = (n) => n.slice(0, n.indexOf(':'));
+
+  const TAGS = { C2o: 'c2', C2i: 'c2', BW: 'bay', BE: 'bay', C1o: 'c1', C1i: 'c1', De: 'rainbow', Dw: 'rainbow',
+    Mn: 'muko', Ms: 'muko', Fs: 'fuka', Fn: 'fuka', Hn: 'haneda', Hs: 'haneda' };
+
+  for (const id in LINES) {
+    const L = LINES[id], p = L.pts;
+    for (let i = 0; i + 1 < p.length; i++) {
+      const d = p[i + 1][1] - p[i][1];
+      addEdge(`${L.up}:${p[i][0]}`, `${L.up}:${p[i + 1][0]}`, d, L.note, TAGS[L.up]);
+      addEdge(`${L.down}:${p[i + 1][0]}`, `${L.down}:${p[i][0]}`, d, L.note, TAGS[L.down]);
+    }
+    if (L.ring) { // 環狀線收口
+      const last = p[p.length - 1], d = L.ring - last[1];
+      addEdge(`${L.up}:${last[0]}`, `${L.up}:${p[0][0]}`, d, null, TAGS[L.up]);
+      addEdge(`${L.down}:${p[0][0]}`, `${L.down}:${last[0]}`, d, null, TAGS[L.down]);
+    }
+  }
+  // C1 日本橋一帶（神田橋–江戸橋）有長期工程，夜間封路多
+  for (const e of edges['C1o:神田橋JCT']) e.note = 'C1 神田橋JCT–江戸橋JCT（日本橋）一帶長期工程，夜間成日封路';
+  for (const e of edges['C1i:江戸橋JCT']) if (e.to === 'C1i:神田橋JCT') e.note = 'C1 神田橋JCT–江戸橋JCT（日本橋）一帶長期工程，夜間成日封路';
+  for (const n of ['C1o:京橋JCT', 'C1i:汐留']) for (const e of edges[n]) e.note = 'C1 銀座一帶 2026 年 10 月起有出入口長期封閉，主線開放情況出發前要確認';
+
+  // JCT 轉線（0 km）
+  const J = (a, b, note) => addEdge(a, b, 0, note);
+  const U = '接駁方向未核實';
+  // C2 ↔ 灣岸（組成環）
+  J('C2o:葛西JCT', 'BW:葛西JCT'); J('BW:大井JCT', 'C2o:大井JCT');
+  J('C2i:大井JCT', 'BE:大井JCT'); J('BE:葛西JCT', 'C2i:葛西JCT');
+  J('C2i:大井JCT', 'BW:大井JCT', '大井JCT：中央環状線内回り → 湾岸線横浜方面 ' + U);
+  // 大黒PA 掉頭
+  addEdge('BW:大黒PA', 'BE:大黒PA', 0.5, '大黒PA 週末夜晚成日臨時封閉，出發前睇首都高交通資訊', 'daikoku');
+  // 灣岸 ↔ 台場線（有明JCT）
+  J('BW:有明JCT', 'Dw:有明JCT');
+  J('De:有明JCT', 'BE:有明JCT', '有明JCT：台場線 → 湾岸線浦安方面 ' + U);
+  J('De:有明JCT', 'BW:有明JCT', '有明JCT：台場線 → 湾岸線羽田方面 ' + U);
+  // 台場線 ↔ 1號羽田線（芝浦JCT）
+  J('Dw:芝浦JCT', 'Hn:芝浦JCT'); J('Hs:芝浦JCT', 'De:芝浦JCT');
+  // 1號羽田線 ↔ C1（浜崎橋JCT）
+  J('Hn:浜崎橋JCT', 'C1i:浜崎橋JCT');
+  J('Hn:浜崎橋JCT', 'C1o:浜崎橋JCT', '浜崎橋JCT：羽田線 → 都心環状線外回り ' + U);
+  J('C1o:浜崎橋JCT', 'Hs:浜崎橋JCT');
+  J('C1i:浜崎橋JCT', 'Hs:浜崎橋JCT', '浜崎橋JCT：都心環状線内回り → 羽田線 ' + U);
+  // C1 ↔ 向島線（江戸橋JCT）
+  J('C1i:江戸橋JCT', 'Mn:江戸橋JCT'); J('C1o:江戸橋JCT', 'Mn:江戸橋JCT');
+  J('Ms:江戸橋JCT', 'C1o:江戸橋JCT');
+  J('Ms:江戸橋JCT', 'C1i:江戸橋JCT', '江戸橋JCT：向島線 → 都心環状線内回り（神田橋方面）' + U);
+  // 向島線 ↔ 深川線（箱崎JCT）
+  J('Ms:箱崎JCT', 'Fs:箱崎JCT'); J('Fn:箱崎JCT', 'Mn:箱崎JCT'); J('Fn:箱崎JCT', 'Ms:箱崎JCT');
+  J('Mn:箱崎JCT', 'Fs:箱崎JCT', '箱崎JCT：向島線（江戸橋方面嚟）→ 深川線 ' + U);
+  // 深川線 ↔ 灣岸（辰巳JCT）
+  J('Fs:辰巳JCT', 'BW:辰巳JCT'); J('BW:辰巳JCT', 'Fn:辰巳JCT');
+  J('Fs:辰巳JCT', 'BE:辰巳JCT', '辰巳JCT：深川線 → 湾岸線浦安方面 ' + U);
+  J('BE:辰巳JCT', 'Fn:辰巳JCT', '辰巳JCT：湾岸線（大井方面嚟）→ 深川線 ' + U);
+  // 向島線 ↔ C2（堀切JCT）
+  J('Mn:堀切JCT', 'C2o:堀切JCT'); J('Mn:堀切JCT', 'C2i:堀切JCT');
+  J('C2o:堀切JCT', 'Ms:堀切JCT'); J('C2i:堀切JCT', 'Ms:堀切JCT');
+
+  // ---- 出入口 --------------------------------------------------------
+  // 維基百科「X 方面出入口」= 入口駛向 X 方面、出口由 X 方面駛嚟。
+  const RAMPS = {};
+  function ramp(ic, code, point, inLine, outLine, extra) {
+    if (inLine) {
+      const id = `IN:${ic}(${code})`;
+      RAMPS[id] = { ic, code, at: point, kind: 'in', label: `${ic}入口（${LINE_LABEL[inLine]}）`, ...extra };
+      addEdge(id, `${inLine}:${point}`, 0);
+    }
+    if (outLine) {
+      const id = `OUT:${ic}(${code})`;
+      RAMPS[id] = { ic, code, at: point, kind: 'out', label: `${ic}出口（${LINE_LABEL[outLine]}）`, ...extra };
+      addEdge(`${outLine}:${point}`, id, 0);
+    }
+  }
+  ramp('王子南', 'C33', '王子南', 'C2i', 'C2o');
+  ramp('王子北', 'C34', '王子北', 'C2o', 'C2i');
+  ramp('扇大橋', 'C36', '扇大橋C36', 'C2o', 'C2i');
+  ramp('千住新橋', 'C37', '千住新橋C37', 'C2i', 'C2o');
+  ramp('千住新橋', 'C38', '千住新橋C38', 'C2o', 'C2i');
+  ramp('小菅', 'C40', '小菅', 'C2o', 'C2i');
+  ramp('四つ木', 'C41', '四つ木C41', 'C2i', 'C2o');
+  ramp('四つ木', 'C42', '四つ木C42', 'C2o', 'C2i');
+  ramp('平井大橋', 'C43', '平井大橋', 'C2i', 'C2o');
+  ramp('船堀橋', 'C46', '船堀橋', 'C2o', 'C2i');
+  ramp('清新町', 'C47', '清新町', 'C2i', 'C2o');
+  ramp('駒形', '605', '駒形', 'Ms', 'Mn');
+  ramp('向島', '606', '向島606', 'Ms', 'Mn');
+  ramp('向島', '607', '向島607', 'Mn', 'Ms');
+  ramp('堤通', '609', '堤通609', 'Ms', 'Mn');
+  ramp('堤通', '610', '堤通610', 'Mn', 'Ms');
+  // 扇大橋 C35：入口只通川口線、出口只接川口線嚟嘅車，唔喺呢個路網入面，所以唔加。
+
+  const ICS = [...new Set(Object.values(RAMPS).map((r) => r.ic))];
+
+  // 每個路網點嘅座標：有 JCT 座標就用，冇就喺同一條線上按 km 插值
+  const POINT_XY = {};
+  for (const id in LINES) {
+    const p = LINES[id].pts;
+    const known = p.filter(([n]) => COORDS[n]);
+    for (const [n, km] of p) {
+      if (COORDS[n]) { POINT_XY[n] = COORDS[n]; continue; }
+      if (POINT_XY[n]) continue;
+      let a = null, b = null;
+      for (const k of known) { if (k[1] <= km) a = k; if (k[1] >= km && !b) b = k; }
+      if (a && b && a !== b) {
+        const t = (km - a[1]) / (b[1] - a[1]);
+        POINT_XY[n] = [0, 1].map((i) => COORDS[a[0]][i] + t * (COORDS[b[0]][i] - COORDS[a[0]][i]));
+      } else if (a || b) POINT_XY[n] = COORDS[(a || b)[0]];
     }
   }
 
-  // C2 外回り (o) 沿 km 增加；內回り (i) 沿 km 減少
-  addLine('C2o:', 'C2i:', C2);
-  // 灣岸線：東行 (E) 沿 km 增加；西行 (W) 沿 km 減少
-  addLine('BE:', 'BW:', BAY);
-
-  // 扇大橋 C35：內回り入口只可以去川口線（唔可以去王子方面），
-  // 外回り出口只接受由川口線嚟嘅車。主線照通，只係 ramp 本身受限。
-  addEdge('IN:扇大橋C35(內)', '川口線', 0.5, '扇大橋內回り入口只可以去川口線');
-
-  // 環狀連接：C2 同灣岸線喺大井JCT、葛西JCT 接駁成一個圈
-  addEdge('C2o:葛西JCT', 'BW:葛西JCT', 0);
-  addEdge('BW:大井JCT', 'C2o:大井JCT', 0);
-  addEdge('C2i:大井JCT', 'BE:大井JCT', 0);
-  addEdge('BE:葛西JCT', 'C2i:葛西JCT', 0);
-  addEdge('C2i:大井JCT', 'BW:大井JCT', 0.3, '大井JCT：中央環狀線內回り → 灣岸線橫濱方面嘅接駁未核實');
-
-  // 大黒PA 掉頭（喺收費區內，唔使出閘）
-  addEdge('BW:大黒PA', 'BE:大黒PA', 0.5, '大黒PA 週末夜晚成日臨時封閉，出發前睇首都高交通資訊');
-
-  // 彩虹橋路線：灣岸西行 → 有明JCT → 11 號台場線 → 芝浦JCT → 1 號羽田線 → 浜崎橋JCT
-  //            → C1（汐留、京橋方向）→ 江戸橋JCT → 6 號向島線 → 堀切JCT
-  addEdge('BW:有明JCT', 'D:有明JCT', 0);
-  addEdge('D:有明JCT', 'D:芝浦JCT', 5.0);
-  addEdge('D:芝浦JCT', 'H:浜崎橋JCT', 1.0, '芝浦JCT → 浜崎橋JCT 距離係估算');
-  addEdge('H:浜崎橋JCT', 'C1:汐留', 1.1);
-  addEdge('C1:汐留', 'C1:江戸橋JCT', 3.2, 'C1 銀座一帶 2026 年 10 月起有出入口長期封閉，主線開放情況出發前要確認');
-  addEdge('C1:江戸橋JCT', 'M:堀切JCT', 9.5);
-  addEdge('M:堀切JCT', 'C2o:堀切JCT', 0);
-  addEdge('M:堀切JCT', 'C2i:堀切JCT', 0);
-
-  // 出入口（ramp）：IN 節點只有出邊，OUT 節點只有入邊
-  const RAMPS = {
-    'IN:扇大橋(外)':   { label: '扇大橋入口（外回り，湾岸線方面）', code: 'C36', at: '扇大橋C36' },
-    'IN:千住新橋(內)': { label: '千住新橋入口（內回り，大宮・東北道方面）', code: 'C37', at: '千住新橋C37' },
-    'OUT:千住新橋(外)':{ label: '千住新橋出口（外回り）', code: 'C37', at: '千住新橋C37' },
-    'OUT:扇大橋(內)':  { label: '扇大橋出口（內回り）', code: 'C36', at: '扇大橋C36' },
-    'OUT:四つ木(外)':  { label: '四つ木出口（外回り）', code: 'C41', at: '四つ木C41' },
-  };
-  addEdge('IN:扇大橋(外)', 'C2o:扇大橋C36', 0);
-  addEdge('IN:千住新橋(內)', 'C2i:千住新橋C37', 0);
-  addEdge('C2o:千住新橋C37', 'OUT:千住新橋(外)', 0);
-  addEdge('C2i:扇大橋C36', 'OUT:扇大橋(內)', 0);
-  addEdge('C2o:四つ木C41', 'OUT:四つ木(外)', 0);
-
-  // ---- 最短路線（Dijkstra）-------------------------------------------
-  // 收費按「只行首都高嘅最短路線距離」計，同實際行咩路無關。
+  // ---- 最短路線（收費用）----------------------------------------------
   function shortest(from, to) {
     const dist = { [from]: 0 }, prev = {}, done = new Set();
     for (;;) {
@@ -97,6 +187,7 @@
       if (u === to) break;
       done.add(u);
       for (const e of edges[u] || []) {
+        if (e.to.startsWith('OUT:') && e.to !== to) continue;
         const nd = dist[u] + e.km;
         if (dist[e.to] === undefined || nd < dist[e.to]) { dist[e.to] = nd; prev[e.to] = u; }
       }
@@ -106,200 +197,203 @@
     return { km: Math.round(dist[to] * 10) / 10, path };
   }
 
-  // ---- 預設路線 ------------------------------------------------------
-  // via：途經嘅節點（會用最短路線連接相鄰兩點，但只沿住列明嘅方向行）
-  const ROUTES = [
-    {
-      id: 'c2-out',
-      name: 'C2 外回り一周',
-      desc: '由扇大橋上，順時針兜成個中央環狀線（經山手隧道、灣岸線），喺千住新橋落。',
-      via: ['IN:扇大橋(外)', 'C2o:葛西JCT', 'BW:大井JCT', 'C2o:西新宿JCT', 'C2o:江北JCT', 'OUT:千住新橋(外)'],
-      gmaps: ['首都高 扇大橋入口', '葛西ジャンクション', '大井ジャンクション', '西新宿ジャンクション', '江北ジャンクション'],
-      gmapsDest: '首都高 千住新橋出入口',
-      steps: [
-        '扇大橋入口上「湾岸線方面」（外回り，ETC 專用）',
-        '沿中央環狀線外回り直去，經小菅JCT、堀切JCT',
-        '葛西JCT 跟「湾岸線・羽田方面」',
-        '大井JCT 轉返中央環狀線（山手隧道，大橋・新宿方面）',
-        '經西新宿JCT、熊野町JCT、王子、江北JCT',
-        '扇大橋外回り出口由王子方面嚟落唔到，繼續行',
-        '千住新橋出口落',
-      ],
-    },
-    {
-      id: 'c2-in',
-      name: 'C2 內回り一周（喺扇大橋落）',
-      desc: '由千住新橋上，逆時針兜一圈，最後喺扇大橋落，啱啱返到屋企附近。',
-      via: ['IN:千住新橋(內)', 'C2i:江北JCT', 'C2i:西新宿JCT', 'C2i:大井JCT', 'BE:葛西JCT', 'OUT:扇大橋(內)'],
-      gmaps: ['首都高 千住新橋出入口', '江北ジャンクション', '西新宿ジャンクション', '大井ジャンクション', '葛西ジャンクション'],
-      gmapsDest: '首都高 扇大橋出入口',
-      steps: [
-        '千住新橋入口上「大宮・東北道方面」（內回り）',
-        '江北JCT 跟中央環狀線「池袋・新宿方面」（唔好入川口線）',
-        '經王子、熊野町JCT、西新宿JCT、山手隧道、大橋JCT',
-        '大井JCT 轉灣岸線「浦安・東関道方面」',
-        '經有明JCT、辰巳JCT，葛西JCT 轉返中央環狀線「小菅・東北道方面」',
-        '經堀切JCT、小菅JCT、千住新橋',
-        '扇大橋出口落',
-      ],
-    },
-    {
-      id: 'daikoku',
-      name: 'C2 + 大黒PA 夜景',
-      desc: '內回り去大井，沿灣岸線一路去大黒PA 休息掉頭，再由灣岸線返葛西，喺扇大橋落。',
-      stopMin: 30,
-      via: ['IN:千住新橋(內)', 'C2i:西新宿JCT', 'C2i:大井JCT', 'BW:大黒PA', 'BE:大黒PA', 'BE:葛西JCT', 'OUT:扇大橋(內)'],
-      gmaps: ['首都高 千住新橋出入口', '西新宿ジャンクション', '大井ジャンクション', '大黒パーキングエリア', '有明ジャンクション', '葛西ジャンクション'],
-      gmapsDest: '首都高 扇大橋出入口',
-      steps: [
-        '千住新橋入口上「大宮・東北道方面」（內回り）',
-        '江北JCT 跟中央環狀線「池袋・新宿方面」',
-        '經西新宿JCT、山手隧道、大橋JCT',
-        '大井JCT 轉灣岸線「横浜方面」',
-        '經空港中央、川崎浮島JCT、鶴見つばさ橋，入大黒PA',
-        '大黒PA 出返「東京方面」（灣岸線東行）',
-        '經大井JCT、有明JCT，葛西JCT 轉中央環狀線「小菅・東北道方面」',
-        '扇大橋出口落',
-      ],
-    },
-    {
-      id: 'rainbow-full',
-      name: '彩虹橋 + C1 + C2 一周',
-      desc: '灣岸線轉台場線過彩虹橋，入都心環狀線、向島線返堀切，再兜多一個 C2 外回り，喺千住新橋落。',
-      via: ['IN:扇大橋(外)', 'C2o:葛西JCT', 'BW:有明JCT', 'D:芝浦JCT', 'C1:江戸橋JCT', 'M:堀切JCT', 'C2o:葛西JCT', 'BW:大井JCT', 'C2o:西新宿JCT', 'OUT:千住新橋(外)'],
-      gmaps: ['首都高 扇大橋入口', '葛西ジャンクション', 'レインボーブリッジ', '江戸橋ジャンクション', '堀切ジャンクション', '大井ジャンクション', '西新宿ジャンクション', '江北ジャンクション'],
-      gmapsDest: '首都高 千住新橋出入口',
-      steps: [
-        '扇大橋入口上「湾岸線方面」（外回り）',
-        '葛西JCT 跟「湾岸線・羽田方面」',
-        '有明JCT 轉 11 號台場線，過彩虹橋',
-        '芝浦JCT → 浜崎橋JCT 轉都心環狀線「銀座方面」',
-        '江戸橋JCT 轉 6 號向島線「向島・堀切方面」',
-        '堀切JCT 轉中央環狀線「葛西・湾岸線方面」（外回り）',
-        '再經葛西JCT、灣岸線、大井JCT、山手隧道、西新宿、王子、江北',
-        '千住新橋出口落',
-      ],
-    },
-    {
-      id: 'rainbow-short',
-      name: '彩虹橋短程',
-      desc: '灣岸線、彩虹橋、C1、向島線，返到堀切後喺四つ木落。比較短，收費稍高少少。',
-      via: ['IN:扇大橋(外)', 'C2o:葛西JCT', 'BW:有明JCT', 'D:芝浦JCT', 'C1:江戸橋JCT', 'M:堀切JCT', 'C2o:堀切JCT', 'OUT:四つ木(外)'],
-      gmaps: ['首都高 扇大橋入口', '葛西ジャンクション', 'レインボーブリッジ', '江戸橋ジャンクション', '堀切ジャンクション'],
-      gmapsDest: '首都高 四つ木出入口',
-      steps: [
-        '扇大橋入口上「湾岸線方面」（外回り）',
-        '葛西JCT 跟「湾岸線・羽田方面」',
-        '有明JCT 轉 11 號台場線，過彩虹橋',
-        '芝浦JCT → 浜崎橋JCT 轉都心環狀線「銀座方面」',
-        '江戸橋JCT 轉 6 號向島線',
-        '堀切JCT 轉中央環狀線「葛西・湾岸線方面」',
-        '四つ木出口落',
-      ],
-    },
-  ];
-
-  // 沿住 via 點逐段連接。每段用「唔經其他 via 點」嘅最短路；兩點相同節點代表兜完一圈。
-  function buildRoute(route) {
-    const nodes = [route.via[0]];
-    const notes = new Set();
-    let km = 0;
-    for (let i = 0; i + 1 < route.via.length; i++) {
-      const a = route.via[i], b = route.via[i + 1];
-      const seg = shortest(a, b);
-      if (!seg) throw new Error(`${route.id}: ${a} → ${b} 冇路`);
-      km += seg.km;
-      for (let j = 1; j < seg.path.length; j++) {
-        const e = edges[seg.path[j - 1]].find((x) => x.to === seg.path[j]);
-        if (e.note) notes.add(e.note);
-        nodes.push(seg.path[j]);
-      }
+  const tollCache = {};
+  function tollBetween(inId, outId) {
+    const k = inId + '>' + outId;
+    if (!(k in tollCache)) {
+      const s = shortest(inId, outId);
+      tollCache[k] = s ? { km: s.km, toll: tollFor(s.km) } : null;
     }
-    const entry = route.via[0], exit = route.via[route.via.length - 1];
-    const tollPath = shortest(entry, exit);
-    return {
-      ...route,
-      nodes,
-      driveKm: Math.round(km * 10) / 10,
-      entry: RAMPS[entry], exit: RAMPS[exit],
-      tollKm: tollPath.km,
-      toll: tollFor(tollPath.km),
-      notes: [...notes],
-    };
+    return tollCache[k];
   }
 
+  // ---- 路線結果 ------------------------------------------------------
+  function describe(nodes) {
+    let km = 0;
+    const notes = new Set(), tags = new Set(), steps = [], usedEdges = [];
+    for (let i = 1; i < nodes.length; i++) {
+      const a = nodes[i - 1], b = nodes[i];
+      const e = edges[a].find((x) => x.to === b);
+      km += e.km;
+      if (e.note) notes.add(e.note);
+      if (e.tag) tags.add(e.tag);
+      if (e.km > 0 && !a.startsWith('IN:')) usedEdges.push(a + '>' + b);
+      const r = km - e.km; // 呢個轉向發生嘅位置
+      if (a.startsWith('IN:')) {
+        steps.push({ km: 0, point: RAMPS[a].at, text: `${RAMPS[a].ic}入口上「${LINE_LABEL[lineOfNode(b)]}」` });
+      } else if (b.startsWith('OUT:')) {
+        steps.push({ km: r, point: RAMPS[b].at, text: `${RAMPS[b].ic}出口落` });
+      } else if (e.tag === 'daikoku') {
+        steps.push({ km: r, point: '大黒PA', text: '入大黒PA 休息，之後跟「東京方面」出返灣岸線' });
+      } else if (lineOfNode(a) !== lineOfNode(b)) {
+        steps.push({ km: r, point: pointOfNode(b), text: `${pointOfNode(b)} 轉「${LINE_LABEL[lineOfNode(b)]}」` });
+      }
+    }
+    // 經過自己入口所屬嘅 IC 但唔落：提醒
+    return { driveKm: Math.round(km * 10) / 10, notes: [...notes], tags: [...tags], steps, usedEdges };
+  }
+
+  function makeRoute(nodes, extra) {
+    const inId = nodes[0], outId = nodes[nodes.length - 1];
+    const t = tollBetween(inId, outId);
+    const d = describe(nodes);
+    return {
+      id: nodes.join('|').length.toString(36) + '-' + hash(nodes.join('|')),
+      nodes, ...d, entry: RAMPS[inId], exit: RAMPS[outId], inId, outId,
+      tollKm: t.km, toll: t.toll, stopMin: d.tags.includes('daikoku') ? 30 : 0, ...extra,
+    };
+  }
+  function hash(s) { let h = 0; for (const c of s) h = (h * 31 + c.codePointAt(0)) | 0; return (h >>> 0).toString(36); }
+
+  // ---- 兜圈生成器 ----------------------------------------------------
+  // 由指定入口出發，喺 km 上限之內搵最長嘅合法路線，出口收費唔超過上限，
+  // 必經 tag 全部要經過。每條有方向嘅路段最多行一次。
+  function generate({ entries, maxKm, tollCap = 300, must = [], limit = 6, budget = 400000 }) {
+    const results = [];
+    let expansions = 0;
+    const outs = Object.keys(RAMPS).filter((r) => RAMPS[r].kind === 'out');
+    for (const inId of entries) {
+      const okOut = new Set(outs.filter((o) => {
+        if (RAMPS[o].ic === RAMPS[inId].ic) return false; // 同一個 IC 入出唔建議
+        const t = tollBetween(inId, o);
+        return t && t.toll <= tollCap;
+      }));
+      if (!okOut.size) continue;
+      const used = new Set();
+      const path = [inId];
+      const best = new Map(); // key: 出口 + tags -> 最長
+      let lastZero = false;
+      (function dfs(node, km, tagCount) {
+        if (++expansions > budget) return;
+        for (const e of edges[node] || []) {
+          if (e.to.startsWith('OUT:')) {
+            if (!okOut.has(e.to)) continue;
+            const tags = new Set(); // 計 tags 只喺終點做，避免每步複製
+            for (let i = 1; i < path.length; i++) {
+              const ed = edges[path[i - 1]].find((x) => x.to === path[i]);
+              if (ed.tag) tags.add(ed.tag);
+            }
+            if (!must.every((m) => tags.has(m))) continue;
+            const key = e.to + '|' + [...tags].sort().join(',');
+            if (!best.has(key) || best.get(key).km < km) best.set(key, { km, nodes: [...path, e.to] });
+            continue;
+          }
+          const k = node + '>' + e.to;
+          if (e.km > 0 && used.has(k)) continue;
+          // 喺同一個 JCT 連續轉兩次線 = 掉頭，現實做唔到
+          if (e.km === 0 && lastZero && !node.startsWith('IN:')) continue;
+          if (km + e.km > maxKm) continue;
+          if (e.km > 0) used.add(k);
+          path.push(e.to);
+          const saved = lastZero; lastZero = e.km === 0;
+          dfs(e.to, km + e.km, tagCount);
+          lastZero = saved;
+          path.pop();
+          if (e.km > 0) used.delete(k);
+        }
+      })(inId, 0, 0);
+      for (const v of best.values()) results.push(makeRoute(v.nodes));
+    }
+    results.sort((a, b) => b.driveKm - a.driveKm || a.toll - b.toll);
+    // 揀有分別嘅結果：tags 組合唔同，或者里數差 8 km 以上
+    const picked = [];
+    for (const r of results) {
+      const sig = r.tags.slice().sort().join(',');
+      if (picked.some((p) => p.tags.slice().sort().join(',') === sig && Math.abs(p.driveKm - r.driveKm) < 8)) continue;
+      picked.push(r);
+      if (picked.length >= limit) break;
+    }
+    return { routes: picked, expansions, truncated: expansions > budget };
+  }
+
+  function entriesFor(ic) {
+    return Object.keys(RAMPS).filter((r) => RAMPS[r].kind === 'in' && RAMPS[r].ic === ic);
+  }
+
+  // ---- Google Maps ---------------------------------------------------
+  const GNAME = (p) => p.endsWith('JCT') ? p.replace('JCT', 'ジャンクション') : p === '大黒PA' ? '大黒パーキングエリア' : null;
   function gmapsUrl(route) {
+    let wp = route.steps.slice(1, -1).map((s) => GNAME(s.point)).filter(Boolean);
+    wp = wp.filter((w, i) => w !== wp[i - 1]);
+    if (wp.length > 8) wp = Array.from({ length: 8 }, (_, i) => wp[Math.round((i * (wp.length - 1)) / 7)]);
     const p = new URLSearchParams({
-      api: '1',
-      destination: route.gmapsDest,
-      travelmode: 'driving',
-      waypoints: route.gmaps.join('|'),
+      api: '1', travelmode: 'driving',
+      destination: `首都高 ${route.exit.ic}出入口`,
+      waypoints: [`首都高 ${route.entry.ic}入口`, ...wp].join('|'),
     });
     return 'https://www.google.com/maps/dir/?' + p.toString().replace(/%7C/g, '|');
   }
 
   // ---- 租車預算 ------------------------------------------------------
-  // 預設數字只係估計，用家要按自己用開嘅公司改。
   const BUDGET_DEFAULTS = {
-    mode: 'rental',       // 'rental' 租車公司 | 'share' Times Car | 'own' 自己架車
-    people: 1,
-    surfaceKm: 10,        // 由取車點去入口、出口返還車點嘅地面路
-    avgKmh: 55,           // 夜晚首都高平均車速
-    bufferMin: 30,        // 取車、還車、入油嘅時間
+    mode: 'share', people: 1, surfaceKm: 10, avgKmh: 55, bufferMin: 30,
     kmPerL: 15, fuelYen: 165,
     rentalBase: 5500, rentalHours: 6, rentalExtraPerHour: 1100, insurance: 1100, etcCard: 330,
     timesClass: 'basic', timesPerKm: 20,
   };
-
-  // Times Car（タイムズカー）2025-12 起嘅收費：油費已包。
-  // 時間收費：每 15 分鐘，行超過 20 km 先收距離費。
-  // 套票：距離費由第 1 km 起計。夜間套票 18:00 至翌日 9:00。
+  // Times Car（2025-12 起）：油費已包。時間收費行超過 20 km 先收距離費；套票由第 1 km 起收。
   const TIMES = {
     basic:   { name: 'ベーシック', per15: 220, pack6: 4290, night: 2640 },
     middle:  { name: 'ミドル',     per15: 330, pack6: 6490, night: 3960 },
     premium: { name: 'プレミアム', per15: 440, pack6: 8690, night: 5280 },
   };
   const TIMES_FREE_KM = 20;
-
   function timesPlans(km, hours, cls, perKm) {
     const t = TIMES[cls] || TIMES.basic;
-    const q = Math.ceil(hours * 4);
-    const plans = [
-      { name: '時間收費', time: q * t.per15, distance: Math.round(Math.max(0, km - TIMES_FREE_KM) * perKm) },
-    ];
+    const plans = [{ name: '時間收費', time: Math.ceil(hours * 4) * t.per15, distance: Math.round(Math.max(0, km - TIMES_FREE_KM) * perKm) }];
     if (hours <= 6) plans.push({ name: '6 小時套票', time: t.pack6, distance: Math.round(km * perKm) });
     if (hours <= 15) plans.push({ name: '夜間套票（18:00–9:00）', time: t.night, distance: Math.round(km * perKm) });
     for (const p of plans) p.total = p.time + p.distance;
-    plans.sort((a, b) => a.total - b.total);
-    return plans;
+    return plans.sort((a, b) => a.total - b.total);
   }
-
+  function hoursFor(driveKm, stopMin, o) {
+    const km = driveKm + o.surfaceKm;
+    return Math.ceil((((km / o.avgKmh) * 60 + (stopMin || 0) + o.bufferMin) / 60) * 4) / 4;
+  }
   function budgetFor(route, opt) {
     const o = { ...BUDGET_DEFAULTS, ...opt };
     const km = route.driveKm + o.surfaceKm;
-    const minutes = (km / o.avgKmh) * 60 + (route.stopMin || 0) + o.bufferMin;
-    const hours = Math.ceil((minutes / 60) * 4) / 4; // 進位到 15 分鐘
+    const hours = hoursFor(route.driveKm, route.stopMin, o);
     const fuel = Math.round((km / o.kmPerL) * o.fuelYen);
     const b = { km: Math.round(km * 10) / 10, hours, toll: route.toll, time: 0, fuel: 0, distance: 0, extras: 0 };
     if (o.mode === 'rental') {
-      const over = Math.max(0, Math.ceil(hours - o.rentalHours));
-      b.time = o.rentalBase + over * o.rentalExtraPerHour;
-      b.fuel = fuel;
-      b.extras = o.insurance + o.etcCard;
+      b.time = o.rentalBase + Math.max(0, Math.ceil(hours - o.rentalHours)) * o.rentalExtraPerHour;
+      b.fuel = fuel; b.extras = o.insurance + o.etcCard;
     } else if (o.mode === 'share') {
       b.plans = timesPlans(km, hours, o.timesClass, o.timesPerKm);
-      b.plan = b.plans[0].name;
-      b.time = b.plans[0].time;
-      b.distance = b.plans[0].distance;
-    } else {
-      b.fuel = fuel;
-    }
+      b.plan = b.plans[0].name; b.time = b.plans[0].time; b.distance = b.plans[0].distance;
+    } else b.fuel = fuel;
     b.total = b.toll + b.time + b.fuel + b.distance + b.extras;
     b.perPerson = Math.ceil(b.total / Math.max(1, o.people) / 10) * 10;
     return b;
   }
+  // 由時間上限反推可以行幾多 km 首都高
+  function maxKmForHours(h, opt) {
+    const o = { ...BUDGET_DEFAULTS, ...opt };
+    return Math.max(0, (h * 60 - o.bufferMin) / 60 * o.avgKmh - o.surfaceKm);
+  }
 
-  const api = { TOLL, tollFor, edges, RAMPS, ROUTES, shortest, buildRoute, gmapsUrl, BUDGET_DEFAULTS, budgetFor, TIMES, timesPlans };
+  // ---- 覆蓋率 --------------------------------------------------------
+  // 以「無方向路段」計：同一段路兩個方向算一段
+  const SEGMENTS = (() => {
+    const s = new Set();
+    for (const from in edges) for (const e of edges[from]) {
+      if (e.km <= 0 || from.startsWith('IN:') || e.to.startsWith('OUT:') || e.tag === 'daikoku') continue;
+      s.add(segKey(from, e.to));
+    }
+    return s;
+  })();
+  function segKey(a, b) {
+    const L = lineOfNode(a).replace(/(o|i|E|W|n|s|e|w)$/, '');
+    return L + ':' + [pointOfNode(a), pointOfNode(b)].sort().join('~');
+  }
+  function segmentsOf(route) { return [...new Set(route.usedEdges.map((k) => segKey(...k.split('>'))))]; }
+
+  const api = {
+    TOLL, tollFor, LINES, LINE_LABEL, edges, RAMPS, ICS, POINT_XY, APPROX, shortest, tollBetween,
+    generate, entriesFor, makeRoute, gmapsUrl, BUDGET_DEFAULTS, TIMES, timesPlans, budgetFor, hoursFor,
+    maxKmForHours, SEGMENTS, segmentsOf, pointOfNode, lineOfNode,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ShutoEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);
