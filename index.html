@@ -49,6 +49,25 @@
   .btn { display: block; text-align: center; padding: 12px; border-radius: 10px; border: 1px solid var(--line);
          background: var(--bg); color: var(--text); text-decoration: none; font: inherit; font-weight: 600; cursor: pointer; }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #111; }
+  details.budget { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; }
+  details.budget summary { cursor: pointer; font-weight: 600; min-height: 28px; }
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0; }
+  .seg button { padding: 10px 4px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg);
+                color: var(--text); font: inherit; font-size: 14px; cursor: pointer; min-height: 44px; }
+  .seg button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
+  .fields label { font-size: 12px; color: var(--muted); display: grid; gap: 2px; }
+  .fields input { font: inherit; font-size: 16px; padding: 8px; border-radius: 8px; border: 1px solid var(--line);
+                  background: var(--bg); color: var(--text); width: 100%; }
+  .fields [hidden] { display: none; }
+  .hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+  .reset { background: none; border: 0; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; padding: 8px 0 0; }
+  .total { font-size: 20px; font-weight: 700; color: var(--accent); white-space: nowrap; }
+  .route .meta .total-s { color: var(--accent); font-weight: 600; }
+  table.bd { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 14px; }
+  table.bd td { padding: 5px 0; border-bottom: 1px solid var(--line); }
+  table.bd td:last-child { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  table.bd tr.sum td { font-weight: 700; border-bottom: 0; font-size: 16px; }
   .foot { color: var(--muted); font-size: 12px; margin-top: 20px; }
   .foot p { margin: 6px 0; }
 </style>
@@ -57,6 +76,33 @@
 <main>
   <h1>首都高兜圈</h1>
   <p class="sub">起點：扇大橋．ETC 普通車．收費按入口去出口嘅最短距離計，同你實際行幾遠無關。</p>
+
+  <details class="budget" id="budget">
+    <summary>租車預算設定</summary>
+    <div class="seg" id="mode">
+      <button data-mode="rental">租車公司</button>
+      <button data-mode="share">Car share</button>
+      <button data-mode="own">自己架車</button>
+    </div>
+    <div class="fields">
+      <label data-for="rental">基本租金（円）<input type="number" inputmode="numeric" id="rentalBase"></label>
+      <label data-for="rental">基本時數（小時）<input type="number" inputmode="decimal" id="rentalHours"></label>
+      <label data-for="rental">超時每小時（円）<input type="number" inputmode="numeric" id="rentalExtraPerHour"></label>
+      <label data-for="rental">免責補償（円）<input type="number" inputmode="numeric" id="insurance"></label>
+      <label data-for="rental">ETC 卡租借（円）<input type="number" inputmode="numeric" id="etcCard"></label>
+      <label data-for="share">每 15 分鐘（円）<input type="number" inputmode="numeric" id="sharePer15"></label>
+      <label data-for="share">夜間套票封頂（円）<input type="number" inputmode="numeric" id="shareCap"></label>
+      <label data-for="share">距離費每 km（円）<input type="number" inputmode="decimal" id="sharePerKm"></label>
+      <label data-for="rental own">油耗（km/L）<input type="number" inputmode="decimal" id="kmPerL"></label>
+      <label data-for="rental own">油價（円/L）<input type="number" inputmode="numeric" id="fuelYen"></label>
+      <label>地面路來回（km）<input type="number" inputmode="decimal" id="surfaceKm"></label>
+      <label>平均車速（km/h）<input type="number" inputmode="decimal" id="avgKmh"></label>
+      <label>取車還車時間（分鐘）<input type="number" inputmode="numeric" id="bufferMin"></label>
+      <label>人數（夾錢）<input type="number" inputmode="numeric" id="people" min="1"></label>
+    </div>
+    <p class="hint" id="modeHint"></p>
+    <button class="reset" id="reset">還原預設數字</button>
+  </details>
 
   <div class="list" id="list"></div>
 
@@ -128,12 +174,47 @@
 
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+  // ---- 預算設定 ----
+  const FIELDS = ['rentalBase', 'rentalHours', 'rentalExtraPerHour', 'insurance', 'etcCard', 'sharePer15',
+    'shareCap', 'sharePerKm', 'kmPerL', 'fuelYen', 'surfaceKm', 'avgKmh', 'bufferMin', 'people'];
+  const HINTS = {
+    rental: '油費按實際里數計（還車前要入滿油）。預設係小型車 6 小時嘅估計價錢，請按你租嘅公司改。',
+    share: 'Car share 通常已包油費。預設係估計數字，請按你用嘅服務同套票改；有啲長時間套票會另收距離費。',
+    own: '只計高速費同油費。',
+  };
+  let opt = { ...E.BUDGET_DEFAULTS };
+  try { Object.assign(opt, JSON.parse(localStorage.getItem('shuto-budget') || '{}')); } catch {}
+  const saveOpt = () => { try { localStorage.setItem('shuto-budget', JSON.stringify(opt)); } catch {} };
+  const yen = (n) => n.toLocaleString() + ' 円';
+  const hrs = (h) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)} 小時${m % 60 ? ' ' + (m % 60) + ' 分' : ''}`; };
+
+  function renderSettings() {
+    for (const b of document.querySelectorAll('#mode button')) b.setAttribute('aria-pressed', b.dataset.mode === opt.mode);
+    for (const l of document.querySelectorAll('.fields label[data-for]')) l.hidden = !l.dataset.for.split(' ').includes(opt.mode);
+    for (const f of FIELDS) { const el = document.getElementById(f); if (document.activeElement !== el) el.value = opt[f]; }
+    document.getElementById('modeHint').textContent = HINTS[opt.mode];
+  }
+
   function renderList(selected) {
-    document.getElementById('list').innerHTML = routes.map((r) => `
+    document.getElementById('list').innerHTML = routes.map((r) => {
+      const b = E.budgetFor(r, opt);
+      return `
       <button class="route" data-id="${r.id}" aria-pressed="${r.id === selected}">
-        <div class="top"><span class="name">${esc(r.name)}</span><span class="toll">${r.toll.toLocaleString()} 円</span></div>
-        <div class="meta">實際行 <b>${r.driveKm} km</b>．每 100 円行 <b>${(r.driveKm / r.toll * 100).toFixed(1)} km</b></div>
-      </button>`).join('');
+        <div class="top"><span class="name">${esc(r.name)}</span><span class="total">${yen(opt.people > 1 ? b.perPerson : b.total)}</span></div>
+        <div class="meta">高速費 <b>${yen(r.toll)}</b>．實際行 <b>${r.driveKm} km</b>．約 ${hrs(b.hours)}${opt.people > 1 ? '．每人' : ''}</div>
+      </button>`;
+    }).join('');
+  }
+
+  function budgetHtml(r) {
+    const b = E.budgetFor(r, opt);
+    const rows = [['首都高收費', b.toll]];
+    if (opt.mode === 'rental') rows.push([`租金（${hrs(b.hours)}）`, b.time], ['免責補償 + ETC 卡', b.extras]);
+    if (opt.mode === 'share') rows.push([`時間費（${hrs(b.hours)}）`, b.time]);
+    if (b.distance) rows.push([`距離費（${b.km} km）`, b.distance]);
+    if (b.fuel) rows.push([`油費（${b.km} km ÷ ${opt.kmPerL} km/L）`, b.fuel]);
+    return `<table class="bd">${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${yen(v)}</td></tr>`).join('')}
+      <tr class="sum"><td>總數${opt.people > 1 ? `（每人 ${yen(b.perPerson)}）` : ''}</td><td>${yen(b.total)}</td></tr></table>`;
   }
 
   function renderDetail(id) {
@@ -149,6 +230,7 @@
         <div class="stat"><div class="v">${r.driveKm} km</div><div class="k">實際行駛</div></div>
         <div class="stat"><div class="v">${r.tollKm} km</div><div class="k">收費距離</div></div>
       </div>
+      ${budgetHtml(r)}
       <div class="ramp">🟢 入：${esc(r.entry.label)} <span>${r.entry.code}</span></div>
       <div class="ramp">⭕ 出：${esc(r.exit.label)} <span>${r.exit.code}</span></div>
       ${r.notes.map((n) => `<div class="warn">⚠ ${esc(n)}</div>`).join('')}
@@ -164,10 +246,26 @@
     };
   }
 
+  let current = null;
   function select(id) {
+    current = id;
     renderList(id); renderDetail(id);
     try { localStorage.setItem('shuto-route', id); } catch {}
   }
+  function refresh() { renderSettings(); renderList(current); renderDetail(current); saveOpt(); }
+
+  document.getElementById('mode').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    opt.mode = b.dataset.mode; refresh();
+  });
+  document.querySelector('.fields').addEventListener('input', (e) => {
+    const v = parseFloat(e.target.value);
+    if (!FIELDS.includes(e.target.id) || !(v >= 0)) return;
+    if ((e.target.id === 'kmPerL' || e.target.id === 'avgKmh' || e.target.id === 'people') && v <= 0) return;
+    opt[e.target.id] = v; refresh();
+  });
+  document.getElementById('reset').addEventListener('click', () => { opt = { ...E.BUDGET_DEFAULTS, mode: opt.mode }; refresh(); });
+  renderSettings();
 
   document.getElementById('list').addEventListener('click', (e) => {
     const b = e.target.closest('.route'); if (b) select(b.dataset.id);

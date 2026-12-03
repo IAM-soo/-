@@ -147,6 +147,7 @@
       id: 'daikoku',
       name: 'C2 + 大黒PA 夜景',
       desc: '內回り去大井，沿灣岸線一路去大黒PA 休息掉頭，再由灣岸線返葛西，喺扇大橋落。',
+      stopMin: 30,
       via: ['IN:千住新橋(內)', 'C2i:西新宿JCT', 'C2i:大井JCT', 'BW:大黒PA', 'BE:大黒PA', 'BE:葛西JCT', 'OUT:扇大橋(內)'],
       gmaps: ['首都高 千住新橋出入口', '西新宿ジャンクション', '大井ジャンクション', '大黒パーキングエリア', '有明ジャンクション', '葛西ジャンクション'],
       gmapsDest: '首都高 扇大橋出入口',
@@ -237,7 +238,43 @@
     return 'https://www.google.com/maps/dir/?' + p.toString().replace(/%7C/g, '|');
   }
 
-  const api = { TOLL, tollFor, edges, RAMPS, ROUTES, shortest, buildRoute, gmapsUrl };
+  // ---- 租車預算 ------------------------------------------------------
+  // 預設數字只係估計，用家要按自己用開嘅公司改。
+  const BUDGET_DEFAULTS = {
+    mode: 'rental',       // 'rental' 租車公司 | 'share' Car share | 'own' 自己架車
+    people: 1,
+    surfaceKm: 10,        // 由取車點去入口、出口返還車點嘅地面路
+    avgKmh: 55,           // 夜晚首都高平均車速
+    bufferMin: 30,        // 取車、還車、入油嘅時間
+    kmPerL: 15, fuelYen: 165,
+    rentalBase: 5500, rentalHours: 6, rentalExtraPerHour: 1100, insurance: 1100, etcCard: 330,
+    sharePer15: 220, shareCap: 2500, sharePerKm: 0,
+  };
+
+  function budgetFor(route, opt) {
+    const o = { ...BUDGET_DEFAULTS, ...opt };
+    const km = route.driveKm + o.surfaceKm;
+    const minutes = (km / o.avgKmh) * 60 + (route.stopMin || 0) + o.bufferMin;
+    const hours = Math.ceil((minutes / 60) * 4) / 4; // 進位到 15 分鐘
+    const fuel = Math.round((km / o.kmPerL) * o.fuelYen);
+    const b = { km: Math.round(km * 10) / 10, hours, toll: route.toll, time: 0, fuel: 0, distance: 0, extras: 0 };
+    if (o.mode === 'rental') {
+      const over = Math.max(0, Math.ceil(hours - o.rentalHours));
+      b.time = o.rentalBase + over * o.rentalExtraPerHour;
+      b.fuel = fuel;
+      b.extras = o.insurance + o.etcCard;
+    } else if (o.mode === 'share') {
+      b.time = Math.min(o.shareCap, Math.ceil(hours * 4) * o.sharePer15);
+      b.distance = Math.round(km * o.sharePerKm); // 油費已包，有啲套票另收距離費
+    } else {
+      b.fuel = fuel;
+    }
+    b.total = b.toll + b.time + b.fuel + b.distance + b.extras;
+    b.perPerson = Math.ceil(b.total / Math.max(1, o.people) / 10) * 10;
+    return b;
+  }
+
+  const api = { TOLL, tollFor, edges, RAMPS, ROUTES, shortest, buildRoute, gmapsUrl, BUDGET_DEFAULTS, budgetFor };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ShutoEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);
