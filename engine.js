@@ -177,6 +177,20 @@
     }
   }
 
+  // 每個 IC 嘅大約位置（用出入口喺路線上嘅插值座標）
+  const IC_XY = {};
+  for (const id in RAMPS) if (!IC_XY[RAMPS[id].ic]) IC_XY[RAMPS[id].ic] = POINT_XY[RAMPS[id].at];
+
+  // 兩點直線距離（km）
+  function hav(a, b) {
+    const t = Math.PI / 180, dLa = (b[0] - a[0]) * t, dLo = (b[1] - a[1]) * t;
+    const h = Math.sin(dLa / 2) ** 2 + Math.cos(a[0] * t) * Math.cos(b[0] * t) * Math.sin(dLo / 2) ** 2;
+    return 2 * 6371 * Math.asin(Math.sqrt(h));
+  }
+  // 地面路大約係直線距離嘅 1.3 倍
+  const ROAD_FACTOR = 1.3;
+  function surfaceKm(from, to) { return Math.round(hav(from, to) * ROAD_FACTOR * 10) / 10; }
+
   // ---- 最短路線（收費用）----------------------------------------------
   function shortest(from, to) {
     const dist = { [from]: 0 }, prev = {}, done = new Set();
@@ -248,7 +262,7 @@
   // ---- 兜圈生成器 ----------------------------------------------------
   // 由指定入口出發，喺 km 上限之內搵最長嘅合法路線，出口收費唔超過上限，
   // 必經 tag 全部要經過。每條有方向嘅路段最多行一次。
-  function generate({ entries, maxKm, tollCap = 300, must = [], limit = 6, budget = 400000 }) {
+  function generate({ entries, maxKm, maxKmFor, tollCap = 300, must = [], limit = 6, budget = 400000 }) {
     const results = [];
     let expansions = 0;
     const outs = Object.keys(RAMPS).filter((r) => RAMPS[r].kind === 'out');
@@ -261,6 +275,8 @@
       if (!okOut.size) continue;
       const used = new Set();
       const path = [inId];
+      const kmCap = maxKmFor ? maxKmFor(inId) : maxKm;
+      if (!(kmCap > 0)) continue;
       const best = new Map(); // key: 出口 + tags -> 最長
       let lastZero = false;
       (function dfs(node, km, tagCount) {
@@ -282,7 +298,7 @@
           if (e.km > 0 && used.has(k)) continue;
           // 喺同一個 JCT 連續轉兩次線 = 掉頭，現實做唔到
           if (e.km === 0 && lastZero && !node.startsWith('IN:')) continue;
-          if (km + e.km > maxKm) continue;
+          if (km + e.km > kmCap) continue;
           if (e.km > 0) used.add(k);
           path.push(e.to);
           const saved = lastZero; lastZero = e.km === 0;
@@ -346,14 +362,15 @@
     for (const p of plans) p.total = p.time + p.distance;
     return plans.sort((a, b) => a.total - b.total);
   }
-  function hoursFor(driveKm, stopMin, o) {
-    const km = driveKm + o.surfaceKm;
+  function hoursFor(driveKm, stopMin, o, surface) {
+    const km = driveKm + (surface ?? o.surfaceKm);
     return Math.ceil((((km / o.avgKmh) * 60 + (stopMin || 0) + o.bufferMin) / 60) * 4) / 4;
   }
   function budgetFor(route, opt) {
     const o = { ...BUDGET_DEFAULTS, ...opt };
-    const km = route.driveKm + o.surfaceKm;
-    const hours = hoursFor(route.driveKm, route.stopMin, o);
+    const surface = route.surfaceKm ?? o.surfaceKm;
+    const km = route.driveKm + surface;
+    const hours = hoursFor(route.driveKm, route.stopMin, o, surface);
     const fuel = Math.round((km / o.kmPerL) * o.fuelYen);
     const b = { km: Math.round(km * 10) / 10, hours, toll: route.toll, time: 0, fuel: 0, distance: 0, extras: 0 };
     if (o.mode === 'rental') {
@@ -368,9 +385,9 @@
     return b;
   }
   // 由時間上限反推可以行幾多 km 首都高
-  function maxKmForHours(h, opt) {
+  function maxKmForHours(h, opt, surface) {
     const o = { ...BUDGET_DEFAULTS, ...opt };
-    return Math.max(0, (h * 60 - o.bufferMin) / 60 * o.avgKmh - o.surfaceKm);
+    return Math.max(0, (h * 60 - o.bufferMin) / 60 * o.avgKmh - (surface ?? o.surfaceKm));
   }
 
   // ---- 覆蓋率 --------------------------------------------------------
@@ -390,7 +407,7 @@
   function segmentsOf(route) { return [...new Set(route.usedEdges.map((k) => segKey(...k.split('>'))))]; }
 
   const api = {
-    TOLL, tollFor, LINES, LINE_LABEL, edges, RAMPS, ICS, POINT_XY, APPROX, shortest, tollBetween,
+    IC_XY, hav, surfaceKm, ROAD_FACTOR, TOLL, tollFor, LINES, LINE_LABEL, edges, RAMPS, ICS, POINT_XY, APPROX, shortest, tollBetween,
     generate, entriesFor, makeRoute, gmapsUrl, BUDGET_DEFAULTS, TIMES, timesPlans, budgetFor, hoursFor,
     maxKmForHours, SEGMENTS, segmentsOf, pointOfNode, lineOfNode,
   };

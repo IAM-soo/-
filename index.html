@@ -111,7 +111,15 @@
 
   <section id="tab-plan">
     <div class="panel">
-      <div class="lab">起點入口（可以揀多個附近嘅）</div>
+      <h2>你喺邊度出發？</h2>
+      <div class="fields">
+        <label>出發地點<select id="origin"></select></label>
+        <label>搵幾遠嘅入口<select id="radius">
+          <option value="3">3 km 內</option><option value="5">5 km 內</option>
+          <option value="8">8 km 內</option><option value="15">15 km 內</option></select></label>
+      </div>
+      <button class="linkbtn" id="useGps">用 GPS 定位</button> <span class="hint" id="gpsMsg"></span>
+      <div class="lab">附近嘅首都高入口．App 會試晒，揀最抵嗰個（撳一下可以剔走）</div>
       <div class="chips" id="icChips"></div>
       <div class="fields">
         <label>時間上限（小時）<input type="number" id="hours" min="0.5" max="8" step="0.5" inputmode="decimal"></label>
@@ -147,7 +155,6 @@
         <label data-for="rental">ETC 卡租借（円）<input type="number" inputmode="numeric" id="etcCard"></label>
         <label data-for="rental own">油耗（km/L）<input type="number" inputmode="decimal" id="kmPerL"></label>
         <label data-for="rental own">油價（円/L）<input type="number" inputmode="numeric" id="fuelYen"></label>
-        <label>地面路來回（km）<input type="number" inputmode="decimal" id="surfaceKm"></label>
         <label>平均車速（km/h）<input type="number" inputmode="decimal" id="avgKmh"></label>
         <label>取車還車時間（分鐘）<input type="number" inputmode="numeric" id="bufferMin"></label>
         <label>人數（夾錢）<input type="number" inputmode="numeric" id="people" min="1"></label>
@@ -205,16 +212,28 @@
   const TAG_NAME = { rainbow: '彩虹橋', daikoku: '大黒PA', c1: '都心環狀', bay: '灣岸線', fuka: '深川線', muko: '向島線', c2: '中央環狀', haneda: '羽田線' };
   const MUST = ['rainbow', 'daikoku', 'c1', 'bay', 'fuka'];
 
-  let plan = { ics: ['扇大橋', '千住新橋'], hours: 3, tollCap: 300, must: [], sort: 'km', ...store.get('shuto-plan', {}) };
+  let plan = { origin: 'home', radius: 5, off: [], hours: 3, tollCap: 300, must: [], sort: 'km', ...store.get('shuto-plan', {}) };
+  let gpsXY = null;
+  const ORIGINS = { home: { name: '屋企（扇大橋附近）', xy: E.IC_XY['扇大橋'] } };
+  for (const ic of E.ICS) ORIGINS['ic:' + ic] = { name: `${ic} 附近`, xy: E.IC_XY[ic] };
+  const originXY = () => (plan.origin === 'gps' && gpsXY) ? gpsXY : (ORIGINS[plan.origin] || ORIGINS.home).xy;
+  const distTo = (ic) => E.surfaceKm(originXY(), E.IC_XY[ic]);
+  const nearby = () => E.ICS.map((ic) => ({ ic, d: distTo(ic) })).filter((x) => x.d <= plan.radius).sort((a, b) => a.d - b.d);
+  const mins = (km) => Math.max(1, Math.round((km / 25) * 60)); // 地面路平均 25 km/h
   let opt = { ...E.BUDGET_DEFAULTS, ...store.get('shuto-budget', {}) };
   let routes = [], current = null;
 
   // ---------- 生成 ----------
   function regenerate() {
-    const entries = plan.ics.flatMap(E.entriesFor);
-    const maxKm = E.maxKmForHours(plan.hours, opt);
-    const res = E.generate({ entries, maxKm, tollCap: plan.tollCap, must: plan.must, limit: 8 });
-    routes = res.routes.map((r) => ({ ...r, b: E.budgetFor(r, opt) }))
+    const o = originXY();
+    const entries = nearby().filter((x) => !plan.off.includes(x.ic)).flatMap((x) => E.entriesFor(x.ic));
+    const maxKmFor = (inId) => E.maxKmForHours(plan.hours, opt, 2 * E.surfaceKm(o, E.IC_XY[E.RAMPS[inId].ic]));
+    const res = E.generate({ entries, maxKmFor, tollCap: plan.tollCap, must: plan.must, limit: 10 });
+    routes = res.routes.map((r) => {
+      const toIn = E.surfaceKm(o, E.IC_XY[r.entry.ic]), back = E.surfaceKm(E.IC_XY[r.exit.ic], o);
+      const x = { ...r, toIn, back, surfaceKm: Math.round((toIn + back) * 10) / 10 };
+      return { ...x, b: E.budgetFor(x, opt) };
+    })
       .filter((r) => r.b.hours <= plan.hours + 0.01);
     if (plan.sort === 'value') routes.sort((a, b) => a.b.total / a.driveKm - b.b.total / b.driveKm);
     if (!routes.some((r) => r.id === current)) current = routes[0] && routes[0].id;
@@ -230,14 +249,14 @@
   function renderList() {
     const el = $('list');
     if (!routes.length) {
-      el.innerHTML = `<div class="panel empty">揀嘅條件砌唔到路線。試下加長時間、加高收費上限、減少必經地方，或者揀多啲起點入口。</div>`;
+      el.innerHTML = `<div class="panel empty">${nearby().length ? '揀嘅條件砌唔到路線。試下加長時間、加高收費上限、減少必經地方，或者搵遠啲嘅入口。' : `${plan.radius} km 內冇呢個 App 識嘅首都高入口，試下搵遠啲。`}</div>`;
       return;
     }
     el.innerHTML = routes.map((r) => `
       <button class="route" data-id="${r.id}" aria-pressed="${r.id === current}">
         <div class="top"><span class="name">${esc(routeName(r))}</span><span class="total">${yen(opt.people > 1 ? r.b.perPerson : r.b.total)}</span></div>
         <div class="meta"><b>${r.driveKm} km</b>．${hrs(r.b.hours)}．高速費 <b>${yen(r.toll)}</b>${opt.people > 1 ? '．每人' : ''}</div>
-        <div class="meta">${esc(r.entry.ic)}（${r.entry.code}）入 → ${esc(r.exit.ic)}（${r.exit.code}）出</div>
+        <div class="meta">喺 <b>${esc(r.entry.ic)}</b> 上（離你 ${r.toIn} km，約 ${mins(r.toIn)} 分鐘）→ 喺 <b>${esc(r.exit.ic)}</b> 落（返去 ${r.back} km）</div>
         ${r.notes.length ? `<div class="tags"><span class="tag w">${r.notes.length} 項要留意</span></div>` : ''}
       </button>`).join('');
   }
@@ -277,6 +296,8 @@
       <polyline points="${poly}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" marker-mid="url(#arr)"/>
       <circle cx="${s[0]}" cy="${s[1]}" r="5" fill="var(--accent-2)"/>
       <circle cx="${t[0]}" cy="${t[1]}" r="5" fill="none" stroke="var(--accent-2)" stroke-width="2.5"/>
+      ${nearby().map((x) => { const [cx, cy] = XY.f(E.IC_XY[x.ic]); return `<circle cx="${cx}" cy="${cy}" r="2.5" fill="var(--muted)"/>`; }).join('')}
+      ${(() => { const [ox, oy] = XY.f(originXY()); return `<path d="M${ox},${oy} l-5,-11 a5.5,5.5 0 1 1 10,0 z" fill="var(--text)"/><text class="lbl" x="${ox + 7}" y="${oy - 8}">出發</text>`; })()}
       ${labels}</svg>`;
   }
 
@@ -287,7 +308,8 @@
     if (opt.mode === 'share') rows.push([`Times ${E.TIMES[opt.timesClass].name}：${b.plan}（${hrs(b.hours)}）`, b.time]);
     if (b.distance) rows.push([opt.mode === 'share' && b.plan === '時間收費' ? `距離費（${b.km} km，頭 20 km 免費）` : `距離費（${b.km} km）`, b.distance]);
     if (b.fuel) rows.push([`油費（${b.km} km ÷ ${opt.kmPerL} km/L）`, b.fuel]);
-    return `<table class="bd">${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${yen(v)}</td></tr>`).join('')}
+    rows.push([`總里數：首都高 ${r.driveKm} km + 地面路 ${r.surfaceKm} km`, null]);
+    return `<table class="bd">${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v == null ? '' : yen(v)}</td></tr>`).join('')}
       <tr class="sum"><td>總數${opt.people > 1 ? `（每人 ${yen(b.perPerson)}）` : ''}</td><td>${yen(b.total)}</td></tr></table>
       ${b.plans && b.plans.length > 1 ? `<p class="hint">其他計法：${b.plans.slice(1).map((p) => `${esc(p.name)} ${yen(p.total + b.toll)}`).join('．')}</p>` : ''}`;
   }
@@ -309,8 +331,9 @@
         <div class="stat"><div class="v">${r.tollKm} km</div><div class="k">收費距離</div></div>
       </div>
       ${budgetTable(r)}
-      <div class="ramp">入：${esc(r.entry.label)} <span class="meta">${r.entry.code}</span></div>
-      <div class="ramp">出：${esc(r.exit.label)} <span class="meta">${r.exit.code}</span></div>
+      <div class="ramp">上：${esc(r.entry.label)} <span class="meta">${r.entry.code}．離出發點 ${r.toIn} km，約 ${mins(r.toIn)} 分鐘地面路</span></div>
+      <div class="ramp">落：${esc(r.exit.label)} <span class="meta">${r.exit.code}．返出發點 ${r.back} km</span></div>
+      <p class="hint">地面路距離係直線距離 × 1.3 嘅估算，入口位置都係大約。</p>
       ${r.notes.map((n) => `<div class="warn">⚠ ${esc(n)}</div>`).join('')}
       <ol class="steps">${r.steps.map((s) => `<li><span class="km">${s.km.toFixed(1)} km</span><span>${esc(s.text)}</span></li>`).join('')}</ol>
       <div class="btns">
@@ -328,7 +351,14 @@
 
   // ---------- 設定 UI ----------
   function renderPlanForm() {
-    $('icChips').innerHTML = E.ICS.map((ic) => `<button class="chip" data-ic="${esc(ic)}" aria-pressed="${plan.ics.includes(ic)}">${esc(ic)}</button>`).join('');
+    const opts = Object.entries(ORIGINS).map(([k, v]) => [k, v.name]);
+    if (gpsXY) opts.unshift(['gps', '而家位置（GPS）']);
+    $('origin').innerHTML = opts.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join('');
+    $('origin').value = plan.origin === 'gps' && !gpsXY ? 'home' : plan.origin;
+    $('radius').value = plan.radius;
+    const nb = nearby();
+    $('icChips').innerHTML = nb.length ? nb.map((x) => `<button class="chip" data-ic="${esc(x.ic)}" aria-pressed="${!plan.off.includes(x.ic)}">${esc(x.ic)}．${x.d} km</button>`).join('')
+      : '<span class="hint">呢個範圍入面冇入口</span>';
     $('mustChips').innerHTML = MUST.map((t) => `<button class="chip" data-must="${t}" aria-pressed="${plan.must.includes(t)}">${TAG_NAME[t]}</button>`).join('');
     $('hours').value = plan.hours; $('tollCap').value = plan.tollCap;
     for (const b of $('sortSeg').children) b.setAttribute('aria-pressed', b.dataset.sort === plan.sort);
@@ -336,9 +366,20 @@
   $('icChips').onclick = (e) => {
     const b = e.target.closest('[data-ic]'); if (!b) return;
     const ic = b.dataset.ic;
-    plan.ics = plan.ics.includes(ic) ? plan.ics.filter((x) => x !== ic) : [...plan.ics, ic];
-    if (!plan.ics.length) plan.ics = [ic];
+    plan.off = plan.off.includes(ic) ? plan.off.filter((x) => x !== ic) : [...plan.off, ic];
     renderPlanForm(); regenerate();
+  };
+  $('origin').onchange = (e) => { plan.origin = e.target.value; plan.off = []; renderPlanForm(); regenerate(); };
+  $('radius').onchange = (e) => { plan.radius = +e.target.value; renderPlanForm(); regenerate(); };
+  $('useGps').onclick = () => {
+    $('gpsMsg').textContent = '定位緊…';
+    if (!('geolocation' in navigator)) { $('gpsMsg').textContent = '呢部機冇 GPS 功能'; return; }
+    navigator.geolocation.getCurrentPosition((p) => {
+      gpsXY = [p.coords.latitude, p.coords.longitude]; plan.origin = 'gps'; plan.off = [];
+      $('gpsMsg').textContent = ''; renderPlanForm(); regenerate();
+    }, (err) => {
+      $('gpsMsg').textContent = err.code === 1 ? '冇定位權限（Claude 預覽用唔到 GPS，要開 GitHub Pages 版本）' : '定位唔到，請揀出發地點';
+    }, { enableHighAccuracy: true, timeout: 15000 });
   };
   $('mustChips').onclick = (e) => {
     const b = e.target.closest('[data-must]'); if (!b) return;
@@ -351,7 +392,7 @@
   $('sortSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; plan.sort = b.dataset.sort; renderPlanForm(); regenerate(); };
   $('list').onclick = (e) => { const b = e.target.closest('.route'); if (!b) return; current = b.dataset.id; renderList(); renderDetail(); };
 
-  const FIELDS = ['rentalBase', 'rentalHours', 'rentalExtraPerHour', 'insurance', 'etcCard', 'timesPerKm', 'kmPerL', 'fuelYen', 'surfaceKm', 'avgKmh', 'bufferMin', 'people'];
+  const FIELDS = ['rentalBase', 'rentalHours', 'rentalExtraPerHour', 'insurance', 'etcCard', 'timesPerKm', 'kmPerL', 'fuelYen', 'avgKmh', 'bufferMin', 'people'];
   const HINTS = {
     share: 'Times Car 已包油費同保險。時間收費行超過 20 km 先收距離費；6 小時套票同夜間套票由第 1 km 起收。App 會自動揀最平嘅計法。會員折扣未計。',
     rental: '油費按實際里數計（還車前要入滿油）。預設係小型車 6 小時嘅估計價錢，請按你租嘅公司改。',
