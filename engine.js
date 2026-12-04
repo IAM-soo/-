@@ -24,7 +24,7 @@
       ['四つ木C41', 35.7], ['四つ木C42', 36.6], ['平井大橋', 38.3], ['小松川JCT', 40.5], ['船堀橋', 42.2],
       ['清新町', 44.4], ['葛西JCT', 46.9]] },
     B: { up: 'BE', down: 'BW', pts: [
-      ['大黒PA', 17.4], ['東海JCT', 38.6], ['大井JCT', 41.1], ['有明JCT', 44.9], ['東雲JCT', 45.9],
+      ['大黒PA', 17.4], ['川崎浮島JCT', 29.0], ['東海JCT', 38.6], ['大井JCT', 41.1], ['有明JCT', 44.9], ['東雲JCT', 45.9],
       ['辰巳JCT', 47.6], ['葛西JCT', 50.9]] },
     C1: { up: 'C1o', down: 'C1i', ring: 14.3, pts: [
       ['江戸橋JCT', 0], ['京橋JCT', 1.0], ['汐留', 3.2], ['浜崎橋JCT', 4.3], ['一ノ橋JCT', 6.6],
@@ -57,9 +57,9 @@
     '竹橋JCT': [35.69206, 139.75639], '箱崎JCT': [35.681472, 139.786472], '芝浦JCT': [35.648333, 139.757778],
     '葛西JCT': [35.647, 139.85058], '谷町JCT': [35.666389, 139.738611], '辰巳JCT': [35.64444, 139.81306],
     '西新宿JCT': [35.6905, 139.684], '一ノ橋JCT': [35.6545, 139.7385], '東海JCT': [35.597, 139.757],
-    '神田橋JCT': [35.6905, 139.7635], '京橋JCT': [35.677, 139.771], '汐留': [35.664, 139.762],
+    '神田橋JCT': [35.6905, 139.7635], '川崎浮島JCT': [35.5164, 139.7889], '海ほたるPA': [35.4642, 139.8752], '京橋JCT': [35.677, 139.771], '汐留': [35.664, 139.762],
   };
-  const APPROX = new Set(['西新宿JCT', '一ノ橋JCT', '東海JCT', '神田橋JCT', '京橋JCT', '汐留']);
+  const APPROX = new Set(['川崎浮島JCT', '西新宿JCT', '一ノ橋JCT', '東海JCT', '神田橋JCT', '京橋JCT', '汐留']);
 
   // ---- 圖 ------------------------------------------------------------
   const edges = {}; // from -> [{to, km, note, tag}]
@@ -99,6 +99,13 @@
   J('C2i:大井JCT', 'BW:大井JCT', '大井JCT：中央環状線内回り → 湾岸線横浜方面 ' + U);
   // 大黒PA 掉頭
   addEdge('BW:大黒PA', 'BE:大黒PA', 0.5, '大黒PA 週末夜晚成日臨時封閉，出發前睇首都高交通資訊', 'daikoku');
+  // 海ほたるPA：川崎浮島JCT 落アクアライン（NEXCO 東日本，唔係首都高），去到海ほたるPA Uターン返嚟。
+  // 首都高收費喺川崎浮島JCT 截斷：入口→浮島計一次，浮島→出口再計一次。
+  // 川崎浮島JCT 喺湾岸線大約 29.0 km（東扇島 26.5、浮島 29.5 之間，估算）；浮島→海ほたる 9.8 km。
+  const AQUA_KM = 9.8 * 2;
+  const AQUA_NOTE = '海ほたる：首都高喺川崎浮島JCT 截斷分兩次計；アクアライン Uターン ETC 普通車平日 800 円，週末同假期按時間帶收費';
+  addEdge('BW:川崎浮島JCT', 'BE:川崎浮島JCT', AQUA_KM, AQUA_NOTE, 'umihotaru');
+  addEdge('BE:川崎浮島JCT', 'BW:川崎浮島JCT', AQUA_KM, AQUA_NOTE, 'umihotaru');
   // 灣岸 ↔ 台場線（有明JCT）
   J('BW:有明JCT', 'Dw:有明JCT');
   J('De:有明JCT', 'BE:有明JCT', '有明JCT：台場線 → 湾岸線浦安方面 ' + U);
@@ -177,6 +184,8 @@
     }
   }
 
+  POINT_XY['海ほたるPA'] = COORDS['海ほたるPA']; // 唔喺首都高路網，但導航同地圖要用
+
   // 每個 IC 嘅大約位置（用出入口喺路線上嘅插值座標）
   const IC_XY = {};
   for (const id in RAMPS) if (!IC_XY[RAMPS[id].ic]) IC_XY[RAMPS[id].ic] = POINT_XY[RAMPS[id].at];
@@ -202,6 +211,7 @@
       done.add(u);
       for (const e of edges[u] || []) {
         if (e.to.startsWith('OUT:') && e.to !== to) continue;
+        if (e.tag === 'umihotaru') continue;
         const nd = dist[u] + e.km;
         if (dist[e.to] === undefined || nd < dist[e.to]) { dist[e.to] = nd; prev[e.to] = u; }
       }
@@ -221,6 +231,27 @@
     return tollCache[k];
   }
 
+  // 去海ほたる：首都高分兩段（入口→川崎浮島JCT、川崎浮島JCT→出口），每段由浮島兩邊行車線取較短
+  const UKI = ['BW:川崎浮島JCT', 'BE:川崎浮島JCT'];
+  const ukiCache = {};
+  function tollToUki(inId) {
+    const k = 'to>' + inId;
+    if (!(k in ukiCache)) {
+      const km = Math.min(...UKI.map((n) => { const s = shortest(inId, n); return s ? s.km : Infinity; }));
+      ukiCache[k] = isFinite(km) ? { km, toll: tollFor(km) } : null;
+    }
+    return ukiCache[k];
+  }
+  function tollFromUki(outId) {
+    const k = 'from>' + outId;
+    if (!(k in ukiCache)) {
+      const km = Math.min(...UKI.map((n) => { const s = shortest(n, outId); return s ? s.km : Infinity; }));
+      ukiCache[k] = isFinite(km) ? { km, toll: tollFor(km) } : null;
+    }
+    return ukiCache[k];
+  }
+  let aquaFee = 800; // アクアライン 海ほたる Uターン（ETC 普通車），generate({ aquaFee }) 可以改
+
   // ---- 路線結果 ------------------------------------------------------
   function describe(nodes) {
     let km = 0;
@@ -237,6 +268,10 @@
         steps.push({ km: 0, point: RAMPS[a].at, text: `${RAMPS[a].ic}入口上「${LINE_LABEL[lineOfNode(b)]}」` });
       } else if (b.startsWith('OUT:')) {
         steps.push({ km: r, point: RAMPS[b].at, text: `${RAMPS[b].ic}出口落` });
+      } else if (e.tag === 'umihotaru') {
+        steps.push({ km: r, point: '川崎浮島JCT', text: '川崎浮島JCT 轉「アクアライン 木更津方面」（離開首都高）' });
+        steps.push({ km: r + e.km / 2, point: '海ほたるPA', text: '入海ほたるPA 休息，之後跟「川崎方面」Uターン' });
+        steps.push({ km: km, point: '川崎浮島JCT', text: `川崎浮島JCT 轉「${LINE_LABEL[lineOfNode(b)]}」（重新上首都高）` });
       } else if (e.tag === 'daikoku') {
         steps.push({ km: r, point: '大黒PA', text: '入大黒PA 休息，之後跟「東京方面」出返灣岸線' });
       } else if (lineOfNode(a) !== lineOfNode(b)) {
@@ -252,12 +287,22 @@
 
   function makeRoute(nodes, extra) {
     const inId = nodes[0], outId = nodes[nodes.length - 1];
-    const t = tollBetween(inId, outId);
     const d = describe(nodes);
+    let t, parts;
+    if (d.tags.includes('umihotaru')) {
+      const a = tollToUki(inId), b = tollFromUki(outId);
+      parts = [
+        { label: `首都高（${RAMPS[inId].ic}→川崎浮島JCT，${a.km} km）`, yen: a.toll },
+        { label: 'アクアライン 海ほたる Uターン', yen: aquaFee, aqua: true },
+        { label: `首都高（川崎浮島JCT→${RAMPS[outId].ic}，${b.km} km）`, yen: b.toll },
+      ];
+      t = { km: Math.round((a.km + b.km) * 10) / 10, toll: a.toll + aquaFee + b.toll };
+    } else t = tollBetween(inId, outId);
+    const stopMin = (d.tags.includes('daikoku') ? 30 : 0) + (d.tags.includes('umihotaru') ? 30 : 0);
     return {
       id: nodes.join('|').length.toString(36) + '-' + hash(nodes.join('|')),
       nodes, ...d, entry: RAMPS[inId], exit: RAMPS[outId], inId, outId,
-      tollKm: t.km, toll: t.toll, stopMin: d.tags.includes('daikoku') ? 30 : 0, ...extra,
+      tollKm: t.km, toll: t.toll, tollParts: parts, stopMin, ...extra,
     };
   }
   function hash(s) { let h = 0; for (const c of s) h = (h * 31 + c.codePointAt(0)) | 0; return (h >>> 0).toString(36); }
@@ -267,7 +312,10 @@
   // 必經 tag 全部要經過。每條有方向嘅路段最多行一次。
   const MAX_USE = 2;
   const REPEAT_PENALTY = 0.5; // 重複行嘅路段只計一半分，優先揀少重複嘅路線
-  function generate({ entries, maxKm, maxKmFor, tollCap = 300, must = [], limit = 6, budget = 600000, stopKm = 0 }) {
+  function generate({ entries, maxKm, maxKmFor, tollCap = 300, must = [], limit = 6, budget = 600000, stopKm = 0, aquaFee: fee }) {
+    if (fee != null) aquaFee = fee;
+    const wantAqua = must.includes('umihotaru');
+    const homeICs = new Set(entries.map((i) => RAMPS[i].ic));
     const results = [];
     let expansions = 0;
     const outs = Object.keys(RAMPS).filter((r) => RAMPS[r].kind === 'out');
@@ -277,7 +325,13 @@
         const t = tollBetween(inId, o);
         return t && t.toll <= tollCap;
       }));
-      if (!okOut.size) continue;
+            // 去程（入口→浮島）收費由入口決定，冇得慳；返程揀同返屋企附近出口一樣平嘅出口（同一個 IC 入出都得，因為係兩次收費）
+      const aquaOk = wantAqua && !!tollToUki(inId);
+      const homeOuts = outs.filter((o) => homeICs.has(RAMPS[o].ic) && tollFromUki(o));
+      const back = homeOuts.length ? Math.min(...homeOuts.map((o) => tollFromUki(o).toll)) : Infinity;
+      const okOut2 = new Set(aquaOk ? outs.filter((o) => tollFromUki(o) && tollFromUki(o).toll <= Math.max(back, tollCap)) : []);
+      if (wantAqua ? !okOut2.size : !okOut.size) continue;
+      let aqua = false;
       const used = new Map(); // 有方向路段 -> 用咗幾次（最多 MAX_USE 次，等經典「兜一圈返嚟再過入口」得）
       const path = [inId];
       const kmCap = maxKmFor ? maxKmFor(inId) : maxKm;
@@ -290,7 +344,7 @@
         if (++local > budget) return;
         for (const e of edges[node] || []) {
           if (e.to.startsWith('OUT:')) {
-            if (!okOut.has(e.to)) continue;
+            if (!(aqua ? okOut2 : okOut).has(e.to)) continue;
             const tags = new Set(); // 計 tags 只喺終點做，避免每步複製
             for (let i = 1; i < path.length; i++) {
               const ed = edges[path[i - 1]].find((x) => x.to === path[i]);
@@ -306,13 +360,16 @@
           if (e.km > 0 && (used.get(k) || 0) >= MAX_USE) continue;
           // 喺同一個 JCT 連續轉兩次線 = 掉頭，現實做唔到
           if (e.km === 0 && lastZero && !node.startsWith('IN:')) continue;
-          const add = e.tag === 'daikoku' ? stopKm : 0; // 大黒PA 休息時間折算做里數
+          if (e.tag === 'umihotaru' && (!aquaOk || aqua)) continue; // 只行一次，而且要揀咗先行
+          const add = e.tag === 'daikoku' || e.tag === 'umihotaru' ? stopKm : 0; // PA 休息時間折算做里數
           if (km + e.km + extra + add > kmCap) continue;
           const again = e.km > 0 && (used.get(k) || 0) > 0;
           if (e.km > 0) used.set(k, (used.get(k) || 0) + 1);
           path.push(e.to);
           const saved = lastZero; lastZero = e.km === 0;
+          if (e.tag === 'umihotaru') aqua = true;
           dfs(e.to, km + e.km, repKm + (again ? e.km : 0), extra + add);
+          if (e.tag === 'umihotaru') aqua = false;
           lastZero = saved;
           path.pop();
           if (e.km > 0) used.set(k, used.get(k) - 1);
@@ -339,7 +396,7 @@
   // ---- Google Maps ---------------------------------------------------
   // 一條連結最多 9 個途經點 + 終點，所以長路線拆開幾段。每段由「而家位置」出發，
   // 段與段之間唔重疊（重疊嘅話 Google 會叫你掉頭返去上一段終點）。
-  const GNAME = (p) => p.endsWith('JCT') ? p.replace('JCT', 'ジャンクション') : p === '大黒PA' ? '大黒パーキングエリア' : null;
+  const GNAME = (p) => p.endsWith('JCT') ? p.replace('JCT', 'ジャンクション') : p === '大黒PA' ? '大黒パーキングエリア' : p === '海ほたるPA' ? '海ほたるパーキングエリア' : null;
   const SHORT = (p) => p.replace('JCT', '');
   const PER_LEG = 10; // 9 個途經點 + 1 個終點
   function gmapsLegs(route) {
@@ -366,7 +423,7 @@
     mode: 'share', people: 1, surfaceKm: 10, avgKmh: 55, bufferMin: 30,
     kmPerL: 15, fuelYen: 165,
     rentalBase: 5500, rentalHours: 6, rentalExtraPerHour: 1100, insurance: 1100, etcCard: 330,
-    timesClass: 'basic', timesPerKm: 20,
+    timesClass: 'basic', timesPerKm: 20, aquaFee: 800,
   };
   // Times Car（2025-12 起）：油費已包。時間收費行超過 20 km 先收距離費；套票由第 1 km 起收。
   const TIMES = {
@@ -416,7 +473,7 @@
   const SEGMENTS = (() => {
     const s = new Set();
     for (const from in edges) for (const e of edges[from]) {
-      if (e.km <= 0 || from.startsWith('IN:') || e.to.startsWith('OUT:') || e.tag === 'daikoku') continue;
+      if (e.km <= 0 || from.startsWith('IN:') || e.to.startsWith('OUT:') || e.tag === 'daikoku' || e.tag === 'umihotaru') continue;
       s.add(segKey(from, e.to));
     }
     return s;
@@ -430,7 +487,7 @@
   const api = {
     IC_XY, hav, surfaceKm, ROAD_FACTOR, TOLL, tollFor, LINES, LINE_LABEL, edges, RAMPS, ICS, POINT_XY, APPROX, shortest, tollBetween,
     generate, entriesFor, makeRoute, gmapsUrl, gmapsLegs, BUDGET_DEFAULTS, TIMES, timesPlans, budgetFor, hoursFor,
-    maxKmForHours, SEGMENTS, segmentsOf, pointOfNode, lineOfNode,
+    maxKmForHours, SEGMENTS, segmentsOf, pointOfNode, lineOfNode, tollToUki, tollFromUki, AQUA_KM,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ShutoEngine = api;

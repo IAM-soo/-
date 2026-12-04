@@ -157,6 +157,9 @@
       </div>
       <div class="lab">一定要經</div>
       <div class="chips" id="mustChips"></div>
+      <p class="hint" id="aquaHint" hidden>海ほたる喺アクアライン（NEXCO 東日本），唔係首都高：喺川崎浮島JCT 落去，去到海ほたるPA Uターン返嚟。
+        首都高會截斷計兩次（入口→浮島、浮島→出口，每次按距離計），再加アクアライン Uターン費（ETC 普通車平日 800 円，週末同假期按時間帶，可以喺預算設定改）。
+        所以揀咗海ほたる就唔用收費上限，返程會揀同返屋企一樣平嘅出口。</p>
       <div class="lab">排序</div>
       <div class="seg" id="sortSeg" style="grid-template-columns:1fr 1fr">
         <button data-sort="km">行最遠</button>
@@ -175,6 +178,7 @@
         <label data-for="share">車種（每 15 分鐘）<select id="timesClass">
           <option value="basic">ベーシック 220円</option><option value="middle">ミドル 330円</option>
           <option value="premium">プレミアム 440円</option></select></label>
+        <label>アクアライン 海ほたる Uターン（円）<input type="number" inputmode="numeric" id="aquaFee"></label>
         <label data-for="share">距離費每 km（円）<input type="number" inputmode="decimal" id="timesPerKm"></label>
         <label data-for="rental">基本租金（円）<input type="number" inputmode="numeric" id="rentalBase"></label>
         <label data-for="rental">基本時數（小時）<input type="number" inputmode="decimal" id="rentalHours"></label>
@@ -253,8 +257,8 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
   };
 
-  const TAG_NAME = { rainbow: '彩虹橋', daikoku: '大黒PA', c1: '都心環狀', bay: '灣岸線', fuka: '深川線', muko: '向島線', c2: '中央環狀', haneda: '羽田線' };
-  const MUST = ['rainbow', 'daikoku', 'c1', 'bay', 'fuka'];
+  const TAG_NAME = { rainbow: '彩虹橋', daikoku: '大黒PA', c1: '都心環狀', bay: '灣岸線', fuka: '深川線', muko: '向島線', c2: '中央環狀', haneda: '羽田線', umihotaru: '海ほたる' };
+  const MUST = ['rainbow', 'daikoku', 'umihotaru', 'c1', 'bay', 'fuka'];
 
   let plan = { origin: 'home', radius: 5, off: [], hours: 3, tollCap: 300, must: [], sort: 'km', ...store.get('shuto-plan', {}) };
   let gpsXY = null;
@@ -275,7 +279,7 @@
     const o = originXY();
     const entries = nearby().filter((x) => !plan.off.includes(x.ic)).flatMap((x) => E.entriesFor(x.ic));
     const maxKmFor = (inId) => E.maxKmForHours(plan.hours, opt, 2 * E.surfaceKm(o, E.IC_XY[E.RAMPS[inId].ic]));
-    const res = E.generate({ entries, maxKmFor, tollCap: plan.tollCap, must: plan.must, limit: 10, stopKm: (30 / 60) * opt.avgKmh });
+    const res = E.generate({ entries, maxKmFor, tollCap: plan.tollCap, must: plan.must, limit: 10, stopKm: (30 / 60) * opt.avgKmh, aquaFee: opt.aquaFee });
     return res.routes.map((r) => {
       const toIn = E.surfaceKm(o, E.IC_XY[r.entry.ic]), back = E.surfaceKm(E.IC_XY[r.exit.ic], o);
       const x = { ...r, toIn, back, surfaceKm: Math.round((toIn + back) * 10) / 10 };
@@ -356,15 +360,19 @@
       if (L.ring) pts.push(pts[0]);
       base += `<polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="var(--road)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>`;
     }
+    // アクアライン（虛線）
+    { const a = P('川崎浮島JCT'), h = P('海ほたるPA');
+      base += `<line x1="${a[0]}" y1="${a[1]}" x2="${h[0]}" y2="${h[1]}" stroke="var(--road)" stroke-width="3" stroke-dasharray="4 4"/>`; }
     const seq = [];
-    for (const n of r.nodes) {
+    r.nodes.forEach((n, i) => {
       const name = n.startsWith('IN:') || n.startsWith('OUT:') ? E.RAMPS[n].at : E.pointOfNode(n);
       if (seq[seq.length - 1] !== name) seq.push(name);
-    }
+      if ((E.edges[n] || []).some((e) => e.to === r.nodes[i + 1] && e.tag === 'umihotaru')) seq.push('海ほたるPA');
+    });
     const poly = seq.map((n) => P(n).join(',')).join(' ');
     const s = P(r.entry.at), t = P(r.exit.at);
     const labels = [['江北JCT', '江北'], ['堀切JCT', '堀切'], ['葛西JCT', '葛西'], ['大井JCT', '大井'], ['西新宿JCT', '西新宿'],
-      ['有明JCT', '有明'], ['江戸橋JCT', '江戸橋'], ['芝浦JCT', '芝浦'], ['大黒PA', '大黒PA'], ['熊野町JCT', '池袋'], ['三宅坂JCT', '霞が関']]
+      ['有明JCT', '有明'], ['江戸橋JCT', '江戸橋'], ['芝浦JCT', '芝浦'], ['大黒PA', '大黒PA'], ['海ほたるPA', '海ほたる'], ['熊野町JCT', '池袋'], ['三宅坂JCT', '霞が関']]
       .map(([p, txt]) => { const [x, y] = P(p); return `<text class="lbl" x="${x + 7}" y="${y + 3}">${txt}</text>`; }).join('')
       + (() => { const a = P('芝浦JCT'), b = P('有明JCT'); return `<text class="lbl" x="${(a[0] + b[0]) / 2 - 8}" y="${(a[1] + b[1]) / 2 + 14}">彩虹橋</text>`; })();
     return `<svg class="map" viewBox="0 0 ${XY.w.toFixed(0)} ${XY.h.toFixed(0)}" role="img" aria-label="路線地圖">
@@ -381,7 +389,7 @@
 
   // ---------- 詳情 ----------
   function budgetTable(r) {
-    const b = r.b, rows = [['首都高收費', b.toll]];
+    const b = r.b, rows = r.tollParts ? r.tollParts.map((p) => [p.label, p.yen]) : [['首都高收費', b.toll]];
     if (opt.mode === 'rental') rows.push([`租金（${hrs(b.hours)}）`, b.time], ['免責補償 + ETC 卡', b.extras]);
     if (opt.mode === 'share') rows.push([`Times ${E.TIMES[opt.timesClass].name}：${b.plan}（${hrs(b.hours)}）`, b.time]);
     if (b.distance) rows.push([opt.mode === 'share' && b.plan === '時間收費' ? `距離費（${b.km} km，頭 20 km 免費）` : `距離費（${b.km} km）`, b.distance]);
@@ -443,6 +451,8 @@
       : '<span class="hint">呢個範圍入面冇入口</span>';
     $('mustChips').innerHTML = MUST.map((t) => `<button class="chip" data-must="${t}" aria-pressed="${plan.must.includes(t)}">${TAG_NAME[t]}</button>`).join('');
     $('hours').value = plan.hours; $('tollCap').value = plan.tollCap;
+    $('aquaHint').hidden = !plan.must.includes('umihotaru');
+    $('tollCap').disabled = plan.must.includes('umihotaru');
     for (const b of $('sortSeg').children) b.setAttribute('aria-pressed', b.dataset.sort === plan.sort);
   }
   $('icChips').onclick = (e) => {
@@ -474,7 +484,7 @@
   $('sortSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; plan.sort = b.dataset.sort; renderPlanForm(); regenerate(); };
   $('list').onclick = (e) => { const b = e.target.closest('.route'); if (!b) return; current = b.dataset.id; renderList(); renderDetail(); };
 
-  const FIELDS = ['rentalBase', 'rentalHours', 'rentalExtraPerHour', 'insurance', 'etcCard', 'timesPerKm', 'kmPerL', 'fuelYen', 'avgKmh', 'bufferMin', 'people'];
+  const FIELDS = ['aquaFee', 'rentalBase', 'rentalHours', 'rentalExtraPerHour', 'insurance', 'etcCard', 'timesPerKm', 'kmPerL', 'fuelYen', 'avgKmh', 'bufferMin', 'people'];
   const HINTS = {
     share: 'Times Car 已包油費同保險。時間收費行超過 20 km 先收距離費；6 小時套票同夜間套票由第 1 km 起收。App 會自動揀最平嘅計法。會員折扣未計。',
     rental: '油費按實際里數計（還車前要入滿油）。預設係小型車 6 小時嘅估計價錢，請按你租嘅公司改。',
@@ -579,7 +589,7 @@
     const fmt = (km) => km >= 1 ? `${km.toFixed(1)} km` : `${Math.max(0, Math.round(km * 1000 / 50) * 50)} m`;
     function kind(st) {
       if (/出口落/.test(st.text)) return 'out';
-      if (st.point === '大黒PA') return 'pa';
+      if (/PA$/.test(st.point)) return 'pa';
       if (st.pass) return 'pass';
       return 'fork';
     }
@@ -799,6 +809,8 @@
       $('nav').hidden = true;
     }
     // 行錯咗：收費只睇入口同出口，所以由而家位置搵收費最低、最近嘅出口
+    // 去完海ほたる：首都高已經重新計，出口收費由川崎浮島JCT 計
+    const aquaDone = () => { const k = steps.findIndex((x) => x.point === '海ほたるPA'); return k >= 0 && idx > k; };
     function rescue() {
       const pts = Object.keys(E.edges).filter((n) => !n.startsWith('IN:') && !n.startsWith('OUT:'));
       $('navGrow').hidden = false;
@@ -813,7 +825,7 @@
       sel.value = guess || pts[0];
       const show = () => {
         const outs = Object.keys(E.RAMPS).filter((o) => E.RAMPS[o].kind === 'out')
-          .map((o) => ({ o, path: E.shortest(sel.value, o), t: E.tollBetween(r.inId, o) }))
+          .map((o) => ({ o, path: E.shortest(sel.value, o), t: aquaDone() ? E.tollFromUki(o) : E.tollBetween(r.inId, o) }))
           .filter((x) => x.path && x.t && E.RAMPS[x.o].ic !== r.entry.ic)
           .sort((a, b) => a.t.toll - b.t.toll || a.path.km - b.path.km).slice(0, 4);
         $('rescueOut').innerHTML = outs.length ? `<ol class="rescue">${outs.map((x) =>

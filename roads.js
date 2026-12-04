@@ -116,12 +116,17 @@
         }
         const pt = E.pointOfNode(nd);
         if (!/JCT$|PA$/.test(pt)) continue;
-        if (nodes[i + 1] && !nodes[i + 1].startsWith('OUT:') && E.pointOfNode(nodes[i + 1]) === pt) continue; // 同一個 JCT 轉線：用最後嗰個
+        const toAqua = nodes[i + 1] && (E.edges[nd] || []).some((e) => e.to === nodes[i + 1] && e.tag === 'umihotaru');
+        if (!toAqua && nodes[i + 1] && !nodes[i + 1].startsWith('OUT:') && E.pointOfNode(nodes[i + 1]) === pt) continue; // 同一個 JCT 轉線：用最後嗰個
         const xy = pointXY(pt); if (!xy) continue;
         // 轉線嘅匝道可以好長（例如葛西 JCT 去湾岸線西行要成 2 km 先併入），所以 JCT 附近嘅匝道點都算
         let f = i; while (f > 0 && E.pointOfNode(nodes[f - 1]) === pt && !nodes[f - 1].startsWith('IN:')) f--;
         const refs = new Set([refOfNode(nodes[f]), refOfNode(nd)]);
         A.push({ i, kind: 'jct', point: pt, xy, set: near(xy, 0.7).filter((v) => out[v].some((e) => e.ramp || refs.has(e.ref))) });
+        if (toAqua) { // 海ほたるPA：去到就當 Uターン（PA 入面嘅路唔一定齊），下一段由對面行車線開始
+          const hx = pointXY('海ほたるPA');
+          if (hx) A.push({ i: null, kind: 'pa', point: '海ほたるPA', jump: true, xy: hx, set: near(hx, 0.6).filter((v) => out[v].some((e) => /CA/.test(e.ref || '') || e.ramp)) });
+        }
       }
       return A.filter((a) => a.set.length);
     }
@@ -149,14 +154,19 @@
         }
         if (!got.size) return { fail: k, anchors: A, seed: [...seed] };
         layers.push({ prev, seed });
-        seed = got;
+        if (A[k].jump) { // 跳過去對面行車線
+          const at = [...got].sort((a, b) => a[1] - b[1])[0][0];
+          layers[layers.length - 1].endAt = at;
+          seed = new Map(A[k].set.map((v) => [v, best + 0.3]));
+        } else seed = got;
       }
       // 由終點倒追
       let v = [...seed].sort((a, b) => a[1] - b[1])[0][0];
       const path = [v], idx = new Array(A.length);
       idx[A.length - 1] = 0;
       for (let k = layers.length - 1; k >= 0; k--) {
-        const { prev } = layers[k];
+        const { prev, endAt } = layers[k];
+        if (endAt != null && endAt !== v) { v = endAt; path.push(v); }
         while (prev.has(v)) { v = prev.get(v); path.push(v); }
         idx[k] = path.length - 1;
       }
@@ -195,7 +205,8 @@
       }
       // 將 engine 步驟對上路線位置
       const nodeS = new Map();
-      A.forEach((a, k) => nodeS.set(a.i, cum[at[k]]));
+      A.forEach((a, k) => { if (a.i != null) nodeS.set(a.i, cum[at[k]]); });
+      const paAt = {}; A.forEach((a, k) => { if (a.kind === 'pa') paAt[a.point] = cum[at[k]]; });
       const steps = [];
       let ni = 0;
       for (const st of route.steps) {
@@ -218,6 +229,7 @@
           if (pa && pb) s = pa[1] + (pb[1] - pa[1]) * ((kmAt(j) - kmAt(pa[0])) / Math.max(0.01, kmAt(pb[0]) - kmAt(pa[0])));
           else s = pa ? pa[1] : 0;
         }
+        if (paAt[st.point] != null) { steps.push({ ...st, s: paAt[st.point] }); continue; }
         const step = { ...st, s };
         // 轉線／出口：搵錨點前 2.5 km 到後 0.4 km 之內，路線離開本線（行 ramp 或轉 ref）嘅分岔
         if (!st.pass && st.km > 0) {
