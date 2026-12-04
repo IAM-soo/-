@@ -103,7 +103,7 @@
   // 首都高收費喺川崎浮島JCT 截斷：入口→浮島計一次，浮島→出口再計一次。
   // 川崎浮島JCT 喺湾岸線大約 29.0 km（東扇島 26.5、浮島 29.5 之間，估算）；浮島→海ほたる 9.8 km。
   const AQUA_KM = 9.8 * 2;
-  const AQUA_NOTE = '海ほたる：首都高喺川崎浮島JCT 截斷分兩次計；アクアライン Uターン ETC 普通車平日 800 円，週末同假期按時間帶收費';
+  const AQUA_NOTE = '海ほたる：首都高喺川崎浮島JCT 截斷分兩次計；アクアライン Uターン按到達時間收費（平日 800 円）';
   addEdge('BW:川崎浮島JCT', 'BE:川崎浮島JCT', AQUA_KM, AQUA_NOTE, 'umihotaru');
   addEdge('BE:川崎浮島JCT', 'BW:川崎浮島JCT', AQUA_KM, AQUA_NOTE, 'umihotaru');
   // 灣岸 ↔ 台場線（有明JCT）
@@ -249,6 +249,15 @@
       ukiCache[k] = isFinite(km) ? { km, toll: tollFor(km) } : null;
     }
     return ukiCache[k];
+  }
+  // アクアライン ETC 普通車（2026-04-01 至 2027-03-31 社會實驗）：平日全日 800 円；
+  // 土日祝用上り線時間帶收費，海ほたるPA Uターン都係用上り線收費（按經過 Uターン 收費站時間）。
+  const AQUA_HOLIDAY = [[0, 4, 400], [4, 13, 800], [13, 19, 1600], [19, 20, 800], [20, 24, 400]];
+  function aquaFeeAt(hour, holiday) {
+    if (!holiday) return { yen: 800, band: '平日全日' };
+    const h = ((hour % 24) + 24) % 24;
+    const b = AQUA_HOLIDAY.find(([a, z]) => h >= a && h < z);
+    return { yen: b[2], band: `土日祝 ${b[0]}:00–${b[1]}:00` };
   }
   let aquaFee = 800; // アクアライン 海ほたる Uターン（ETC 普通車），generate({ aquaFee }) 可以改
 
@@ -423,7 +432,7 @@
     mode: 'share', people: 1, surfaceKm: 10, avgKmh: 55, bufferMin: 30,
     kmPerL: 15, fuelYen: 165,
     rentalBase: 5500, rentalHours: 6, rentalExtraPerHour: 1100, insurance: 1100, etcCard: 330,
-    timesClass: 'basic', timesPerKm: 20, aquaFee: 800,
+    timesClass: 'basic', timesPerKm: 20,
   };
   // Times Car（2025-12 起）：油費已包。時間收費行超過 20 km 先收距離費；套票由第 1 km 起收。
   const TIMES = {
@@ -487,7 +496,7 @@
   const api = {
     IC_XY, hav, surfaceKm, ROAD_FACTOR, TOLL, tollFor, LINES, LINE_LABEL, edges, RAMPS, ICS, POINT_XY, APPROX, shortest, tollBetween,
     generate, entriesFor, makeRoute, gmapsUrl, gmapsLegs, BUDGET_DEFAULTS, TIMES, timesPlans, budgetFor, hoursFor,
-    maxKmForHours, SEGMENTS, segmentsOf, pointOfNode, lineOfNode, tollToUki, tollFromUki, AQUA_KM,
+    maxKmForHours, SEGMENTS, segmentsOf, pointOfNode, lineOfNode, tollToUki, tollFromUki, AQUA_KM, AQUA_HOLIDAY, aquaFeeAt,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ShutoEngine = api;

@@ -157,9 +157,15 @@
       </div>
       <div class="lab">一定要經</div>
       <div class="chips" id="mustChips"></div>
-      <p class="hint" id="aquaHint" hidden>海ほたる喺アクアライン（NEXCO 東日本），唔係首都高：喺川崎浮島JCT 落去，去到海ほたるPA Uターン返嚟。
-        首都高會截斷計兩次（入口→浮島、浮島→出口，每次按距離計），再加アクアライン Uターン費（ETC 普通車平日 800 円，週末同假期按時間帶，可以喺預算設定改）。
-        所以揀咗海ほたる就唔用收費上限，返程會揀同返屋企一樣平嘅出口。</p>
+      <div id="aquaHint" hidden>
+        <p class="hint">海ほたる喺アクアライン（NEXCO 東日本），唔係首都高：喺川崎浮島JCT 落去，去到海ほたるPA Uターン返嚟。
+          首都高會截斷計兩次（入口→浮島、浮島→出口），再加アクアライン Uターン費。所以揀咗海ほたる就唔用收費上限，返程揀同返屋企一樣平嘅出口。</p>
+        <div class="fields">
+          <label>出發時間<input type="datetime-local" id="departAt"></label>
+          <label>到海ほたる嗰日<select id="dayType"><option value="auto">按日期（六日＝假日）</option><option value="holiday">公眾假期</option><option value="weekday">平日</option></select></label>
+        </div>
+        <p class="hint">アクアライン ETC 普通車：平日 800 円；土日祝 0–4 時 400、4–13 時 800、13–19 時 1,600、19–20 時 800、20–24 時 400 円（2027 年 3 月尾前嘅社會實驗）。</p>
+      </div>
       <div class="lab">排序</div>
       <div class="seg" id="sortSeg" style="grid-template-columns:1fr 1fr">
         <button data-sort="km">行最遠</button>
@@ -178,7 +184,6 @@
         <label data-for="share">車種（每 15 分鐘）<select id="timesClass">
           <option value="basic">ベーシック 220円</option><option value="middle">ミドル 330円</option>
           <option value="premium">プレミアム 440円</option></select></label>
-        <label>アクアライン 海ほたる Uターン（円）<input type="number" inputmode="numeric" id="aquaFee"></label>
         <label data-for="share">距離費每 km（円）<input type="number" inputmode="decimal" id="timesPerKm"></label>
         <label data-for="rental">基本租金（円）<input type="number" inputmode="numeric" id="rentalBase"></label>
         <label data-for="rental">基本時數（小時）<input type="number" inputmode="decimal" id="rentalHours"></label>
@@ -260,7 +265,7 @@
   const TAG_NAME = { rainbow: '彩虹橋', daikoku: '大黒PA', c1: '都心環狀', bay: '灣岸線', fuka: '深川線', muko: '向島線', c2: '中央環狀', haneda: '羽田線', umihotaru: '海ほたる' };
   const MUST = ['rainbow', 'daikoku', 'umihotaru', 'c1', 'bay', 'fuka'];
 
-  let plan = { origin: 'home', radius: 5, off: [], hours: 3, tollCap: 300, must: [], sort: 'km', ...store.get('shuto-plan', {}) };
+  let plan = { departAt: '', dayType: 'auto', origin: 'home', radius: 5, off: [], hours: 3, tollCap: 300, must: [], sort: 'km', ...store.get('shuto-plan', {}) };
   let gpsXY = null;
   const ORIGINS = { home: { name: '屋企（扇大橋附近）', xy: E.IC_XY['扇大橋'] } };
   for (const ic of E.ICS) ORIGINS['ic:' + ic] = { name: `${ic} 附近`, xy: E.IC_XY[ic] };
@@ -271,6 +276,30 @@
   let opt = { ...E.BUDGET_DEFAULTS, ...store.get('shuto-budget', {}) };
   let routes = [], current = null;
 
+  // ---------- 海ほたる：按到達時間計アクアライン費 ----------
+  const pad = (n) => String(n).padStart(2, '0');
+  function defaultDepart() { // 今日 21:00（過咗就而家）
+    const d = new Date(); if (d.getHours() < 21) d.setHours(21, 0, 0, 0);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  // 舊嘅出發時間（已經過咗好耐）唔用
+  const departVal = () => (plan.departAt && new Date(plan.departAt).getTime() > Date.now() - 6 * 3600000) ? plan.departAt : defaultDepart();
+  function aquaPrice(x) {
+    const st = x.steps.find((s) => s.point === '海ほたるPA');
+    const t0 = new Date(departVal());
+    const at = new Date(t0.getTime() + ((x.toIn + st.km) / opt.avgKmh) * 3600000);
+    const holiday = plan.dayType === 'holiday' || (plan.dayType === 'auto' && (at.getDay() === 0 || at.getDay() === 6));
+    const f = E.aquaFeeAt(at.getHours() + at.getMinutes() / 60, holiday);
+    x.aquaAt = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+    x.tollParts = x.tollParts.map((p) => p.aqua ? { ...p, yen: f.yen, label: `アクアライン 海ほたる Uターン（約 ${x.aquaAt} 到，${f.band}）` } : p);
+    x.toll = x.tollParts.reduce((s, p) => s + p.yen, 0);
+    // 週末貴價時段：提一提幾點之後會平
+    if (holiday && f.yen > 400) {
+      const h = at.getHours(), nb = E.AQUA_HOLIDAY.find(([a, , y]) => a > h && y < f.yen);
+      if (nb) x.aquaTip = `${nb[0]}:00 之後 Uターン 只係 ${nb[2]} 円（而家估 ${f.yen} 円）`;
+    }
+  }
+
   // ---------- 生成 ----------
   // 用某套條件生成路線（唔改 plan）
   function build(p) {
@@ -279,10 +308,11 @@
     const o = originXY();
     const entries = nearby().filter((x) => !plan.off.includes(x.ic)).flatMap((x) => E.entriesFor(x.ic));
     const maxKmFor = (inId) => E.maxKmForHours(plan.hours, opt, 2 * E.surfaceKm(o, E.IC_XY[E.RAMPS[inId].ic]));
-    const res = E.generate({ entries, maxKmFor, tollCap: plan.tollCap, must: plan.must, limit: 10, stopKm: (30 / 60) * opt.avgKmh, aquaFee: opt.aquaFee });
+    const res = E.generate({ entries, maxKmFor, tollCap: plan.tollCap, must: plan.must, limit: 10, stopKm: (30 / 60) * opt.avgKmh });
     return res.routes.map((r) => {
       const toIn = E.surfaceKm(o, E.IC_XY[r.entry.ic]), back = E.surfaceKm(E.IC_XY[r.exit.ic], o);
       const x = { ...r, toIn, back, surfaceKm: Math.round((toIn + back) * 10) / 10 };
+      if (r.tollParts) aquaPrice(x);
       return { ...x, b: E.budgetFor(x, opt) };
     })
       .filter((r) => r.b.hours <= plan.hours + 0.01);
@@ -420,6 +450,7 @@
       <div class="ramp">上：${esc(r.entry.label)} <span class="meta">${r.entry.code}．離出發點 ${r.toIn} km，約 ${mins(r.toIn)} 分鐘地面路</span></div>
       <div class="ramp">落：${esc(r.exit.label)} <span class="meta">${r.exit.code}．返出發點 ${r.back} km</span></div>
       <p class="hint">地面路距離係直線距離 × 1.3 嘅估算，入口位置都係大約。</p>
+      ${r.aquaTip ? `<div class="warn">海ほたる：${esc(r.aquaTip)}，可以遲啲出發。</div>` : ''}
       ${r.notes.map((n) => `<div class="warn">⚠ ${esc(n)}</div>`).join('')}
       <ol class="steps">${r.steps.map((s) => `<li class="${s.pass ? 'pass' : ''}"><span class="km">${s.km.toFixed(1)} km</span><span>${esc(s.text)}</span></li>`).join('')}</ol>
       <div class="btns">
@@ -452,6 +483,7 @@
     $('mustChips').innerHTML = MUST.map((t) => `<button class="chip" data-must="${t}" aria-pressed="${plan.must.includes(t)}">${TAG_NAME[t]}</button>`).join('');
     $('hours').value = plan.hours; $('tollCap').value = plan.tollCap;
     $('aquaHint').hidden = !plan.must.includes('umihotaru');
+    $('departAt').value = departVal(); $('dayType').value = plan.dayType;
     $('tollCap').disabled = plan.must.includes('umihotaru');
     for (const b of $('sortSeg').children) b.setAttribute('aria-pressed', b.dataset.sort === plan.sort);
   }
@@ -480,11 +512,13 @@
     renderPlanForm(); regenerate();
   };
   $('hours').oninput = (e) => { const v = parseFloat(e.target.value); if (v >= 0.5 && v <= 8) { plan.hours = v; regenerate(); } };
+  $('departAt').onchange = (e) => { plan.departAt = e.target.value; regenerate(); };
+  $('dayType').onchange = (e) => { plan.dayType = e.target.value; regenerate(); };
   $('tollCap').onchange = (e) => { plan.tollCap = +e.target.value; regenerate(); };
   $('sortSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; plan.sort = b.dataset.sort; renderPlanForm(); regenerate(); };
   $('list').onclick = (e) => { const b = e.target.closest('.route'); if (!b) return; current = b.dataset.id; renderList(); renderDetail(); };
 
-  const FIELDS = ['aquaFee', 'rentalBase', 'rentalHours', 'rentalExtraPerHour', 'insurance', 'etcCard', 'timesPerKm', 'kmPerL', 'fuelYen', 'avgKmh', 'bufferMin', 'people'];
+  const FIELDS = ['rentalBase', 'rentalHours', 'rentalExtraPerHour', 'insurance', 'etcCard', 'timesPerKm', 'kmPerL', 'fuelYen', 'avgKmh', 'bufferMin', 'people'];
   const HINTS = {
     share: 'Times Car 已包油費同保險。時間收費行超過 20 km 先收距離費；6 小時套票同夜間套票由第 1 km 起收。App 會自動揀最平嘅計法。會員折扣未計。',
     rental: '油費按實際里數計（還車前要入滿油）。預設係小型車 6 小時嘅估計價錢，請按你租嘅公司改。',
