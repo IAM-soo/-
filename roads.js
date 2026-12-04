@@ -100,6 +100,11 @@
     }
 
     // 錨點：入口、每個 JCT（同一個 JCT 轉線嗰幾個節點當一個，用轉咗之後嗰條線）、出口
+    // 海ほたるPA：去到就當 Uターン（PA 入面嘅路唔一定齊），下一段由對面行車線開始
+    function pushPA(A) {
+      const hx = pointXY('海ほたるPA');
+      if (hx) A.push({ i: null, kind: 'pa', point: '海ほたるPA', jump: true, xy: hx, set: near(hx, 0.6).filter((v) => out[v].some((e) => /CA/.test(e.ref || '') || e.ramp)) });
+    }
     function anchorsOf(route) {
       const nodes = route.nodes, A = [];
       for (let i = 0; i < nodes.length; i++) {
@@ -107,6 +112,7 @@
         if (nd.startsWith('IN:')) {
           const rp = E.RAMPS[nd], xy = rampXY(rp);
           A.push({ i, kind: 'in', xy, set: near(xy, 0.6).filter((v) => out[v].some((e) => e.ramp)) });
+          if ((E.edges[nd] || []).some((e) => e.to === nodes[i + 1] && e.tag === 'umihotaru')) pushPA(A); // 浮島IC 上アクアライン
           continue;
         }
         if (nd.startsWith('OUT:')) {
@@ -123,10 +129,7 @@
         let f = i; while (f > 0 && E.pointOfNode(nodes[f - 1]) === pt && !nodes[f - 1].startsWith('IN:')) f--;
         const refs = new Set([refOfNode(nodes[f]), refOfNode(nd)]);
         A.push({ i, kind: 'jct', point: pt, xy, set: near(xy, 0.7).filter((v) => out[v].some((e) => e.ramp || refs.has(e.ref))) });
-        if (toAqua) { // 海ほたるPA：去到就當 Uターン（PA 入面嘅路唔一定齊），下一段由對面行車線開始
-          const hx = pointXY('海ほたるPA');
-          if (hx) A.push({ i: null, kind: 'pa', point: '海ほたるPA', jump: true, xy: hx, set: near(hx, 0.6).filter((v) => out[v].some((e) => /CA/.test(e.ref || '') || e.ramp)) });
-        }
+        if (toAqua) pushPA(A);
       }
       return A.filter((a) => a.set.length);
     }
