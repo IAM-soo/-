@@ -39,6 +39,7 @@
 
 - `index.html`：介面
 - `engine.js`：路網、收費、生成器、預算（瀏覽器同 Node 都用得）
+- `planner.js`、`worker.js`：由設定砌路線；喺 Web Worker 背景計，唔會凍住畫面（用唔到 Worker 就喺主線程計）
 - `roads.js`：將路線貼落真實道路、計分岔左右、GPS 投影
 - `shuto-roads.json`：首都高一帶嘅高速公路幾何（OpenStreetMap，經 OpenFreeMap 向量地圖瓦片抽出，約 160 KB gzip）
 - `manifest.webmanifest`、`icon.svg`：加到主畫面用

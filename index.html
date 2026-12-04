@@ -168,6 +168,7 @@
   .sheet-body details.panel { margin-top: 10px; }
   .sheet-body details.panel summary { font-weight: 600; }
   .sheet-body .stats { margin-top: 4px; }
+  .list.loading { opacity: .45; pointer-events: none; transition: opacity .2s; }
   .rescue li { margin: 6px 0; }
   @media (prefers-reduced-motion: no-preference) { .route { transition: border-color .15s; } }
 </style>
@@ -327,6 +328,7 @@
 
 <script src="engine.js"></script>
 <script src="roads.js"></script>
+<script src="planner.js"></script>
 <script>
 {
   const E = window.ShutoEngine;
@@ -339,7 +341,7 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
   };
 
-  const TAG_NAME = { rainbow: '彩虹橋', daikoku: '大黒PA', c1: '都心環狀', bay: '灣岸線', fuka: '深川線', muko: '向島線', c2: '中央環狀', haneda: '羽田線', umihotaru: '海ほたる' };
+  const TAG_NAME = window.ShutoPlanner.TAG_NAME;
   const MUST = ['rainbow', 'daikoku', 'umihotaru', 'c1', 'bay', 'fuka'];
 
   let plan = { departAt: '', dayType: 'auto', aquaLeg: 'auto', origin: 'home', radius: 5, off: [], hours: 3, tollCap: 300, must: [], sort: 'km', ...store.get('shuto-plan', {}) };
@@ -347,96 +349,52 @@
   const ORIGINS = { home: { name: '屋企（扇大橋附近）', xy: E.IC_XY['扇大橋'] } };
   for (const ic of E.ICS) ORIGINS['ic:' + ic] = { name: `${ic} 附近`, xy: E.IC_XY[ic] };
   const originXY = () => (plan.origin === 'gps' && gpsXY) ? gpsXY : (ORIGINS[plan.origin] || ORIGINS.home).xy;
-  const distTo = (ic) => E.surfaceKm(originXY(), E.IC_XY[ic]);
-  const nearby = () => E.ICS.map((ic) => ({ ic, d: distTo(ic) })).filter((x) => x.d <= plan.radius).sort((a, b) => a.d - b.d);
+  const nearby = () => window.ShutoPlanner.nearby(plan, originXY());
   const mins = (km) => Math.max(1, Math.round((km / (opt.surfaceKmh || 30)) * 60)); // 地面路
   let opt = { ...E.BUDGET_DEFAULTS, ...store.get('shuto-budget', {}) };
   let routes = [], current = null;
 
-  // ---------- 海ほたる：按到達時間計アクアライン費 ----------
-  const pad = (n) => String(n).padStart(2, '0');
-  function defaultDepart() { // 今日 21:00（過咗就而家）
-    const d = new Date(); if (d.getHours() < 21) d.setHours(21, 0, 0, 0);
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  }
-  // 舊嘅出發時間（已經過咗好耐）唔用
-  const departVal = () => (plan.departAt && new Date(plan.departAt).getTime() > Date.now() - 6 * 3600000) ? plan.departAt : defaultDepart();
-  function aquaPrice(x) {
-    const st = x.steps.find((s) => s.point === '海ほたるPA');
-    const t0 = new Date(departVal());
-    const at = new Date(t0.getTime() + (x.toIn / (opt.surfaceKmh || 30) + st.km / opt.avgKmh) * 3600000);
-    const holiday = plan.dayType === 'holiday' || (plan.dayType === 'auto' && (at.getDay() === 0 || at.getDay() === 6));
-    const f = E.aquaFeeAt(at.getHours() + at.getMinutes() / 60, holiday);
-    x.aquaAt = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
-    x.tollParts = x.tollParts.map((p) => p.aqua ? { ...p, yen: f.yen, label: `アクアライン 海ほたる Uターン（約 ${x.aquaAt} 到，${f.band}）` } : p);
-    x.toll = x.tollParts.reduce((s, p) => s + p.yen, 0);
-    // 週末貴價時段：提一提幾點之後會平
-    if (holiday && f.yen > 400) {
-      const h = at.getHours(), nb = E.AQUA_HOLIDAY.find(([a, , y]) => a > h && y < f.yen);
-      if (nb) x.aquaTip = `${nb[0]}:00 之後 Uターン 只係 ${nb[2]} 円（而家估 ${f.yen} 円）`;
-    }
-  }
-
-  // ---------- 生成 ----------
-  // 用某套條件生成路線（唔改 plan）
-  const LEGS = { auto: ['both', 'go', 'back', 'none'], both: ['both'], go: ['go'], back: ['back'], none: ['none'] };
-  function build(p) {
-    const saved = plan; plan = p;
-    try {
-      const o = originXY();
-      const near = nearby().filter((x) => !plan.off.includes(x.ic));
-      const entries = near.flatMap((x) => E.entriesFor(x.ic));
-      const sf = (ic) => E.surfaceKm(o, E.IC_XY[ic]);
-      const minBack = near.length ? Math.min(...near.map((x) => x.d)) : 0;
-      const icOf = (id) => E.RAMPS[id].ic;
-      const maxKmFor = (inId) => E.maxKmForHours(plan.hours, opt, sf(icOf(inId)) + minBack);
-      const maxKmForPair = (i, x) => E.maxKmForHours(plan.hours, opt, sf(icOf(i)) + sf(icOf(x)));
-      const aquaOn = plan.must.includes('umihotaru');
-      const legs = aquaOn ? LEGS[plan.aquaLeg] || LEGS.auto : ['both'];
-      const seen = new Set(), all = [];
-      for (const leg of legs) {
-        const es = leg === 'back' || leg === 'none' ? entries.concat([E.aquaEntry()]) : entries;
-        const res = E.generate({ entries: es, maxKmFor, maxKmForPair, tollCap: plan.tollCap, must: plan.must, aquaLeg: [leg],
-          limit: legs.length > 1 ? 4 : 10, stopKm: (30 / 60) * opt.avgKmh });
-        for (const r of res.routes) if (!seen.has(r.id)) { seen.add(r.id); all.push(r); }
-      }
-      return all.map((r) => {
-        const toIn = sf(r.entry.ic), back = sf(r.exit.ic);
-        const x = { ...r, toIn, back, surfaceKm: Math.round((toIn + back) * 10) / 10 };
-        if (r.tollParts) aquaPrice(x);
-        return { ...x, b: E.budgetFor(x, opt) };
-      }).filter((r) => r.b.hours <= plan.hours + 0.01)
-        .sort((a, b) => b.driveKm - a.driveKm);
-    } finally { plan = saved; }
-  }
-
-  // 砌唔到嘅時候，試下放寬唔同條件，搵出最少改動嘅建議
-  function suggestions() {
-    const caps = [300, 400, 600, 1000], radii = [3, 5, 8, 15];
-    const tries = [];
-    for (const h of [plan.hours + 0.5, plan.hours + 1, plan.hours + 2]) if (h <= 8) tries.push([`時間加到 ${h} 小時`, { hours: h }]);
-    const nc = caps.find((c) => c > plan.tollCap); if (nc) tries.push([`收費上限加到 ${nc} 円`, { tollCap: nc }]);
-    for (const m of plan.must) tries.push([`唔使一定經${TAG_NAME[m]}`, { must: plan.must.filter((x) => x !== m) }]);
-    if (plan.off.length) tries.push(['用返全部附近入口', { off: [] }]);
-    const nr = radii.find((x) => x > plan.radius); if (nr) tries.push([`搵 ${nr} km 內嘅入口`, { radius: nr }]);
-    const out = [];
-    for (const [label, change] of tries) {
-      const r = build({ ...plan, ...change });
-      if (r.length) out.push({ label, change, best: Math.max(...r.map((x) => x.driveKm)) });
-      if (out.length >= 4) break;
-    }
-    return out;
-  }
-
-  let sugg = [];
-  function regenerate() {
-    routes = build(plan);
-    sugg = routes.length ? [] : suggestions();
-    if (plan.sort === 'value') routes.sort((a, b) => a.b.total - b.b.total || b.driveKm - a.driveKm);
-    store.set('shuto-plan', plan);
+  // ---------- 生成（喺 Web Worker 背景計，唔會凍住畫面）----------
+  const Pl = window.ShutoPlanner;
+  const departVal = () => Pl.departVal(plan);
+  let worker = null, busy = false, jobId = 0, debounce = null;
+  function onResult(d) {
+    if (d.id !== jobId) return; // 舊嘅結果唔要
+    busy = false;
+    $('list').classList.remove('loading');
+    if (d.error) { $('list').innerHTML = `<div class="panel empty">計路線出錯：${esc(d.error)}</div>`; return; }
+    routes = d.routes; sugg = d.sugg;
     renderList();
     if (!$('detailView').hidden) { if (routes.some((r) => r.id === current)) renderDetail(); else closeDetail(); }
   }
+  function startWorker() {
+    try {
+      const w = new Worker('worker.js');
+      w.onmessage = (e) => onResult(e.data);
+      w.onerror = (e) => { e.preventDefault && e.preventDefault(); w.terminate(); worker = false; runNow(); }; // 用唔到 worker：轉返主線程
+      return w;
+    } catch { return false; }
+  }
+  function runNow() { // 冇 worker（例如預覽）：先畫「計緊」，下一格先計
+    const id = jobId, msg = { plan, opt, origin: originXY() };
+    setTimeout(() => { if (id === jobId) onResult({ id, ...Pl.compute(msg) }); }, 30);
+  }
+  function compute() {
+    jobId++;
+    store.set('shuto-plan', plan);
+    $('resCount').textContent = '計緊…';
+    $('list').classList.add('loading');
+    if (worker !== false) {
+      if (busy && worker) { worker.terminate(); worker = null; } // 新設定：舊嘅唔使計落去
+      if (!worker) worker = startWorker();
+      if (worker) { busy = true; worker.postMessage({ id: jobId, plan, opt, origin: originXY() }); return; }
+    }
+    runNow();
+  }
+  // 連續撳 +/− 或者揀地方：停一停先計
+  function regenerate() { clearTimeout(debounce); $('resCount').textContent = '計緊…'; $('list').classList.add('loading'); debounce = setTimeout(compute, 250); }
+
+  let sugg = [];
 
   function routeName(r) {
     const t = r.tags.filter((x) => x !== 'c2' && x !== 'haneda' && x !== 'muko' && x !== 'umihotaru').map((x) => TAG_NAME[x]);
@@ -633,7 +591,11 @@
   $('departAt').onchange = (e) => { plan.departAt = e.target.value; regenerate(); };
   $('dayType').onchange = (e) => { plan.dayType = e.target.value; regenerate(); };
   $('tollCap').onchange = (e) => { plan.tollCap = +e.target.value; regenerate(); };
-  $('sortSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; plan.sort = b.dataset.sort; regenerate(); };
+  $('sortSeg').onclick = (e) => { // 只係重新排，唔使再計
+    const b = e.target.closest('button'); if (!b) return; plan.sort = b.dataset.sort; store.set('shuto-plan', plan);
+    if (plan.sort === 'value') routes.sort((a, b) => a.b.total - b.b.total || b.driveKm - a.driveKm); else routes.sort((a, b) => b.driveKm - a.driveKm);
+    renderList();
+  };
 
   const FIELDS = ['rentalBase', 'rentalHours', 'rentalExtraPerHour', 'insurance', 'etcCard', 'timesPerKm', 'kmPerL', 'fuelYen', 'avgKmh', 'surfaceKmh', 'bufferMin', 'people'];
   const HINTS = {
@@ -997,7 +959,7 @@
   })();
   window.ShutoNav = Nav;
 
-  renderPlanForm(); renderBudgetForm(); regenerate();
+  renderPlanForm(); renderBudgetForm(); compute();
 }
 </script>
 </body>
